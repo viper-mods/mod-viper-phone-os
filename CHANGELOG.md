@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.2
+
+- **Universal In-Phone Mod Menu UI (`Mod Menus Inside Phone`, ON by default)**: opening any VIper mod's menu from the Phone OS Mod Hub now renders that mod's full live menu directly on Jason & Lucia's 3D phone screen (title, breadcrumb path, counter, search bar, toggles, submenus, value controls, keybinds, and descriptions) while hiding the classic floating Scaleform overlay! Works automatically with **every** already-compiled VIper mod.
+- **Classic Keyboard Fallback & Zero Duplicate Controls**: keyboard hotkeys (and the optional **Open Classic Overlay** button) continue to open classic Scaleform menus as fallback; updated VIper SDK (`a927aff`) immediately suspends 3D phone input capture whenever any mod menu is open (`bus::any_menu_blocking`), eliminating duplicate controls between the phone and mod menus.
+- **Clean D-Pad Left/Right & Single-Source Pad Arbitration**: upgraded 3D phone navigation to use `Arbiter` + `ChordFilter` + canonical Key/Pad deduplication (matching VIper menus), disabled duplicate `keydown` handling inside CEF, and ensured D-Pad Left/Right strictly moves horizontally on the Homescreen, switches tabs in Quick Trainer, and never cross-fires as Select, Back, or vertical scroll.
+
 ## v0.1.1
 
 - Added generic **external loopback companion app** support in `<game>/surfaces/apps/<id>/app.toml`: any local companion app (such as **ViceNET**) can now drop an `app.toml` with a loopback `url = "http://127.0.0.1:..."` or `http://localhost:...` plus optional `title`, `icon`, `color`, and `color_b` fields, and VIper Phone OS will automatically pin a `NET` app tile on the Homescreen and launch it directly onto the 3D phone glass (`Home` / `L1+R1` returns to the Homescreen).

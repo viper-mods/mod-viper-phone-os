@@ -70,6 +70,9 @@ pub struct Config {
     pub auto_open_home: bool,
     /// Claim 3D phone focus as default launcher when the game starts.
     pub claim_phone_on_start: bool,
+    /// Render other VIper mods' menus directly inside the 3D phone when opened from Phone OS
+    /// (keyboard hotkeys still open classic floating menus as fallback).
+    pub mirror_menus_in_phone: bool,
     /// Optional loopback URL for the ViceNET companion 3D phone view (empty = disabled).
     pub vicenet_url: String,
 }
@@ -82,6 +85,7 @@ impl Default for Config {
             show_quick_trainer: true,
             auto_open_home: true,
             claim_phone_on_start: true,
+            mirror_menus_in_phone: true,
             vicenet_url: String::new(),
         }
     }
@@ -109,6 +113,9 @@ impl Config {
         if let Some(v) = m.setting_bool("claim_phone_on_start") {
             cfg.claim_phone_on_start = v;
         }
+        if let Some(v) = m.setting_bool("mirror_menus_in_phone") {
+            cfg.mirror_menus_in_phone = v;
+        }
         if let Some(raw_url) = m.setting("vicenet_url") {
             cfg.vicenet_url = validate_loopback_url(raw_url).unwrap_or_default();
         }
@@ -122,6 +129,7 @@ impl Config {
         let _ = s.set("show_quick_trainer", self.show_quick_trainer);
         let _ = s.set("auto_open_home", self.auto_open_home);
         let _ = s.set("claim_phone_on_start", self.claim_phone_on_start);
+        let _ = s.set("mirror_menus_in_phone", self.mirror_menus_in_phone);
         let _ = s.set("vicenet_url", self.vicenet_url.as_str());
     }
 }
@@ -148,6 +156,7 @@ mod tests {
         assert!(cfg.show_quick_trainer);
         assert!(cfg.auto_open_home);
         assert!(cfg.claim_phone_on_start);
+        assert!(cfg.mirror_menus_in_phone);
         assert!(cfg.vicenet_url.is_empty());
         assert_eq!(Config::clamp_cols(4), 4);
         assert_eq!(Config::clamp_cols(2), 3);

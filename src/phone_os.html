@@ -429,6 +429,143 @@
     line-height: 1.5;
   }
 
+  /* ── Universal In-Phone Mod Menu Mirror ────────────────── */
+  .mirror-path {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.7px;
+    text-transform: uppercase;
+    color: var(--accent);
+    padding: 0 4px 8px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .mirror-search {
+    margin-bottom: 10px;
+    padding: 9px 14px;
+    border-radius: 12px;
+    background: rgba(0, 0, 0, 0.42);
+    border: 1px solid var(--accent);
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text);
+    flex-shrink: 0;
+  }
+  .mirror-search span { color: var(--muted); font-weight: 600; margin-right: 6px; }
+  .mirror-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 13px 14px;
+    border-radius: 14px;
+    background: var(--surface);
+    border: 2px solid var(--border);
+    flex-shrink: 0;
+  }
+  .mirror-row.focused {
+    background: linear-gradient(135deg, rgba(0, 229, 255, 0.22), rgba(255, 46, 147, 0.20));
+    border-color: var(--focus);
+    box-shadow: 0 0 0 3px var(--focus-glow);
+  }
+  .mirror-row.dim { opacity: 0.55; }
+  .mirror-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+  .mirror-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--accent2);
+    box-shadow: 0 0 6px var(--accent2);
+    flex-shrink: 0;
+  }
+  .mirror-label {
+    font-size: 16px;
+    font-weight: 800;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mirror-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .mirror-key {
+    padding: 2px 7px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 800;
+    background: rgba(255, 255, 255, 0.10);
+    color: #cbd5e1;
+    border: 1px solid var(--border);
+  }
+  .mirror-status {
+    padding: 2px 7px;
+    border-radius: 6px;
+    font-size: 10px;
+    font-weight: 900;
+    letter-spacing: 0.4px;
+    background: rgba(245, 158, 11, 0.22);
+    color: #fcd34d;
+    border: 1px solid rgba(245, 158, 11, 0.45);
+  }
+  .mirror-status.unavail {
+    background: rgba(239, 68, 68, 0.22);
+    color: #fca5a5;
+    border-color: rgba(239, 68, 68, 0.45);
+  }
+  .mirror-val {
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 900;
+    background: rgba(255, 255, 255, 0.09);
+    color: var(--text);
+  }
+  .mirror-val.on {
+    background: rgba(34, 197, 94, 0.26);
+    color: #86efac;
+    border: 1px solid rgba(34, 197, 94, 0.55);
+  }
+  .mirror-val.off {
+    background: rgba(255, 255, 255, 0.07);
+    color: var(--muted);
+  }
+  .mirror-val.sub {
+    background: rgba(0, 229, 255, 0.14);
+    color: var(--accent);
+  }
+  .mirror-desc {
+    margin-top: 8px;
+    padding: 11px 14px;
+    border-radius: 14px;
+    background: rgba(0, 0, 0, 0.42);
+    border: 1px solid var(--border);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.4;
+    color: #e2e8f0;
+    min-height: 44px;
+    flex-shrink: 0;
+  }
+
+  /* ── Paused Overlay Banner (when classic keyboard menu is open) ── */
+  #paused-banner {
+    position: absolute;
+    left: 16px;
+    right: 16px;
+    top: 60px;
+    padding: 9px 14px;
+    border-radius: 12px;
+    background: rgba(15, 23, 42, 0.94);
+    border: 2px solid var(--warn);
+    color: #fde68a;
+    font-size: 13px;
+    font-weight: 800;
+    text-align: center;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+    display: none;
+    z-index: 25;
+  }
+  #paused-banner.show { display: block; }
+
   /* ── Toast Banner ──────────────────────────────────────── */
   #toast {
     position: absolute;
@@ -482,6 +619,7 @@
   </div>
 
   <div id="main"></div>
+  <div id="paused-banner">Classic Mod Menu Active · Phone Controls Paused</div>
   <div id="toast"></div>
   <div id="footer">D-Pad: Move · A: Select · Y/Tab: Stock · B: Close</div>
 </div>
@@ -489,7 +627,9 @@
 <script>
 (function () {
   var state = null;
-  var view = "home";          // "home" | "quick_trainer" | "mod" | "settings"
+  var mirror = null;          // Live mirrored VIper mod menu state (when opened from Phone OS)
+  var view = "home";          // "home" | "quick_trainer" | "mod" | "mirror" | "settings"
+  var prevView = "home";
   var activeModId = "";
   var qtTab = 0;              // 0=Player, 1=Vehicles, 2=World
   var focusIdx = 0;
@@ -554,6 +694,14 @@
     }
     var dot = document.getElementById("st-dot");
     dot.style.background = (state.diag && state.diag.producer) ? "var(--ok)" : "var(--warn)";
+    var pb = document.getElementById("paused-banner");
+    if (pb) {
+      if (state.menu_blocking && view !== "mirror") {
+        pb.classList.add("show");
+      } else {
+        pb.classList.remove("show");
+      }
+    }
   }
 
   function updateDiagInPlace() {
@@ -564,11 +712,16 @@
     el.innerHTML =
       "<div><strong>3D Phone:</strong> " + (d.producer ? "LIVE (CEF)" : "STANDBY") +
       " · Hooks: " + (d.hooks ? "OK" : "OFF") + " · SHM: " + (d.shm ? "OK" : "OFF") + "</div>" +
+      "<div><strong>Menu Mirror:</strong> " + (d.mirror_hook ? "READY" : "OFF") +
+      " · <strong>Captured:</strong> " + (d.mirror_captures || 0) + "</div>" +
       "<div><strong>Frames:</strong> " + d.frames + " · <strong>Blits:</strong> " + d.blits + " · <strong>Seq:</strong> " + d.seq + "</div>" +
       "<div><strong>Discovered:</strong> " + d.mod_count + " VIper mods · " + d.web_count + " Web apps</div>";
   }
 
   function bodySignature() {
+    if (view === "mirror" && mirror) {
+      return JSON.stringify({ view: "mirror", theme: state ? state.theme : "vice_neon", mirror: mirror });
+    }
     if (!state) return "empty";
     // Exclude volatile clock & frame counters so status bar / diag updates never rebuild DOM or reset focus!
     return JSON.stringify({
@@ -579,6 +732,7 @@
       grid_cols: state.grid_cols,
       show_quick_trainer: state.show_quick_trainer,
       auto_open_home: state.auto_open_home,
+      mirror_menus_in_phone: state.mirror_menus_in_phone,
       vicenet_url: state.vicenet_url,
       trainer: state.trainer,
       apps: state.apps
@@ -706,7 +860,67 @@
 
       html += '</div>';
       main.innerHTML = html;
-      footer.textContent = "LB/RB: Tabs · A: Activate · ◀ Home: Exit";
+      footer.textContent = "◀▶/LB/RB: Tabs · ▲▼: Move · A: Activate · B: Home";
+    } else if (view === "mirror" && mirror) {
+      var rows = mirror.rows || [];
+      var hl = typeof mirror.highlighted === "number" ? mirror.highlighted : -1;
+      var hdrTitle = mirror.title || mirror.mod_title || "Mod Menu";
+      var html =
+        '<div class="app-header">' +
+          '<div class="app-hdr-title">' + esc(hdrTitle) + '</div>' +
+          '<div class="app-hdr-tag">' + esc(mirror.counter || (rows.length + " items")) + '</div>' +
+        '</div>';
+
+      if (mirror.path) {
+        html += '<div class="mirror-path">' + esc(mirror.path) + '</div>';
+      }
+      if (mirror.search !== null && mirror.search !== undefined) {
+        html += '<div class="mirror-search"><span>Search:</span>' + esc(mirror.search || "Type to filter...") + '</div>';
+      }
+
+      html += '<div class="list">';
+      if (rows.length === 0) {
+        html += '<div class="empty-note">No items on this page.</div>';
+      } else {
+        for (var r = 0; r < rows.length; r++) {
+          var row = rows[r];
+          var isHl = (r === hl);
+          var isDim = (row.status === "u" || row.status === "x");
+          var badgeHtml = "";
+          if (row.kind === "1") {
+            badgeHtml = '<span class="mirror-val on">' + esc(row.detail || "ON") + '</span>';
+          } else if (row.kind === "0") {
+            badgeHtml = '<span class="mirror-val off">' + esc(row.detail || "OFF") + '</span>';
+          } else if (row.kind === "s") {
+            badgeHtml = '<span class="mirror-val sub">' + (row.detail ? esc(row.detail) + ' ›' : '›') + '</span>';
+          } else if (row.kind === "v") {
+            badgeHtml = '<span class="mirror-val sub">◀ ' + esc(row.detail || "") + ' ▶</span>';
+          } else if (row.detail) {
+            badgeHtml = '<span class="mirror-val">' + esc(row.detail) + '</span>';
+          }
+          var stHtml = "";
+          if (row.status === "u") stHtml = '<span class="mirror-status unavail">N/A</span>';
+          else if (row.status === "x") stHtml = '<span class="mirror-status">LOCKED</span>';
+          else if (row.status === "e") stHtml = '<span class="mirror-status">EXP</span>';
+          var keyHtml = row.key ? '<span class="mirror-key">' + esc(row.key) + '</span>' : '';
+
+          html +=
+            '<div class="mirror-row' + (isHl ? ' focused' : '') + (isDim ? ' dim' : '') + '">' +
+              '<div class="mirror-left">' +
+                (row.marked ? '<span class="mirror-dot"></span>' : '') +
+                '<div class="mirror-label">' + esc(row.label) + '</div>' +
+              '</div>' +
+              '<div class="mirror-right">' + keyHtml + stHtml + badgeHtml + '</div>' +
+            '</div>';
+        }
+      }
+      html += '</div>';
+
+      if (mirror.description) {
+        html += '<div class="mirror-desc">' + esc(mirror.description) + '</div>';
+      }
+      main.innerHTML = html;
+      footer.textContent = mirror.hints || "▲▼: Move · A: Select · ◀▶: Adjust · B: Back / Exit";
     } else if (view === "mod") {
       var mod = null;
       var list = state.apps || [];
@@ -717,6 +931,7 @@
         goHome();
         return;
       }
+      var inPhone = state.mirror_menus_in_phone !== false;
       var html =
         '<div class="app-header">' +
           '<div class="home-btn" data-focus="1" data-act="go_home">◀ Home</div>' +
@@ -726,7 +941,15 @@
         '<div class="list">';
 
       if (mod.has_menu) {
-        html += rowHtml("open_menu", mod.module, "Open " + mod.title + " Menu", "Launches this mod's interactive menu", "OPEN", true, true);
+        html += rowHtml(
+          "open_menu",
+          mod.module,
+          inPhone ? ("Open " + mod.title + " in Phone") : ("Open " + mod.title + " Menu"),
+          inPhone ? "Renders full mod UI directly on this 3D phone" : "Launches classic overlay (phone pauses automatically)",
+          inPhone ? "PHONE UI" : "OPEN",
+          true,
+          true
+        );
       }
 
       var cmds = mod.cmds || [];
@@ -745,18 +968,23 @@
       } else if (!mod.has_menu) {
         html += '<div class="empty-note">This mod is loaded on the VIper Bus but exposes no parameterless commands yet.</div>';
       } else {
-        html += '<div class="empty-note">Tap <strong>Open Menu</strong> above to control all ' + esc(mod.title) + ' options right from your phone.</div>';
+        html += '<div class="empty-note">Tap <strong>Open in Phone</strong> above to browse all ' + esc(mod.title) + ' pages right on your 3D phone. Keyboard hotkeys still open the classic overlay anytime.</div>';
+      }
+
+      if (mod.has_menu && inPhone) {
+        html += '<div class="sec-label">Fallback</div>';
+        html += rowHtml("open_classic_menu", mod.module, "Open Classic Overlay", "Show the floating Scaleform menu instead (phone pauses)", "CLASSIC", false, false);
       }
 
       html += '</div>';
       main.innerHTML = html;
-      footer.textContent = "A: Run / Open Menu · LB: Homescreen · B: Close";
+      footer.textContent = "▲▼: Move · A: Open · LB/B: Homescreen";
     } else if (view === "settings") {
       var html =
         '<div class="app-header">' +
           '<div class="home-btn" data-focus="1" data-act="go_home">◀ Home</div>' +
           '<div class="app-hdr-title">Phone OS Settings</div>' +
-          '<div class="app-hdr-tag">v0.1.1</div>' +
+          '<div class="app-hdr-tag">v0.1.2</div>' +
         '</div>' +
         '<div class="list">' +
           '<div class="sec-label">Wallpaper Theme</div>';
@@ -766,7 +994,8 @@
         html += rowHtml("set_theme", THEMES[t].id, THEMES[t].label, THEMES[t].sub, active ? "ACTIVE" : "USE", active, false);
       }
 
-      html += '<div class="sec-label">Homescreen Options</div>';
+      html += '<div class="sec-label">Homescreen & Mod Menus</div>';
+      html += rowHtml("toggle_mirror_menus", "", "Mod Menus Inside Phone", "Render mod UIs on the 3D phone (keys stay classic)", state.mirror_menus_in_phone !== false ? "ON" : "OFF", state.mirror_menus_in_phone !== false, false);
       html += rowHtml("toggle_grid", "", "App Grid Density", "Columns shown on Homescreen", (state.grid_cols === 4 ? "4 COLS" : "3 COLS"), true, false);
       html += rowHtml("toggle_quick_trainer", "", "Quick Trainer App", "Show built-in Trainer on Homescreen", state.show_quick_trainer ? "ON" : "OFF", !!state.show_quick_trainer, false);
       html += rowHtml("toggle_auto_home", "", "Open on Homescreen", "Reset to Homescreen on phone open", state.auto_open_home ? "ON" : "OFF", !!state.auto_open_home, false);
@@ -778,7 +1007,7 @@
 
       main.innerHTML = html;
       updateDiagInPlace();
-      footer.textContent = "A: Change · LB: Homescreen · Y/Tab: Stock";
+      footer.textContent = "▲▼: Move · A: Change · LB/B: Homescreen";
     }
 
     bindClicks();
@@ -863,6 +1092,10 @@
       send({ action: "open_menu", module: el.getAttribute("data-id") || "" });
       return;
     }
+    if (act === "open_classic_menu") {
+      send({ action: "open_classic_menu", module: el.getAttribute("data-id") || "" });
+      return;
+    }
     if (act) {
       var payload = { action: act };
       var id = el.getAttribute("data-id");
@@ -872,6 +1105,10 @@
   }
 
   function handleNav(dir) {
+    // Never process phone navigation while a mirrored or classic mod menu owns input!
+    if (view === "mirror" || (state && state.menu_blocking)) {
+      return true;
+    }
     var items = getFocusable();
     if (items.length === 0) return false;
 
@@ -894,7 +1131,7 @@
         goHome();
         return true;
       }
-      return false;
+      return true;
     }
     if (dir === "select") {
       activateFocused();
@@ -944,13 +1181,21 @@
       return true;
     }
 
-    // Vertical list navigation in sub-apps
-    if (dir === "down" || dir === "right") {
+    // Sub-apps: Left / Right ONLY switches Quick Trainer tabs (never selects, goes back, or scrolls vertically).
+    if (dir === "left" || dir === "right") {
+      if (view === "quick_trainer") {
+        qtTab = (qtTab + (dir === "right" ? 1 : 2)) % 3;
+        focusIdx = qtTab + 1;
+        render(true);
+      }
+      return true;
+    }
+    if (dir === "down") {
       focusIdx = (focusIdx + 1) % items.length;
       applyFocus();
       return true;
     }
-    if (dir === "up" || dir === "left") {
+    if (dir === "up") {
       focusIdx = (focusIdx - 1 + items.length) % items.length;
       applyFocus();
       return true;
@@ -961,9 +1206,34 @@
   function onMessage(raw) {
     try {
       var msg = typeof raw === "string" ? JSON.parse(raw) : raw;
-      if (!msg || msg.type !== "os_state") return;
+      if (!msg || !msg.type) return;
+
+      if (msg.type === "mirror_state") {
+        mirror = msg;
+        if (view !== "mirror") {
+          prevView = view;
+          view = "mirror";
+        }
+        render(true);
+        return;
+      }
+
+      if (msg.type === "mirror_close") {
+        mirror = null;
+        if (view === "mirror") {
+          view = (prevView && prevView !== "mirror") ? prevView : "home";
+          render(true);
+        }
+        return;
+      }
+
+      if (msg.type !== "os_state") return;
       state = msg;
-      if (msg.force_home && view !== "home") {
+      if (!msg.mirror_active && view === "mirror") {
+        mirror = null;
+        view = (prevView && prevView !== "mirror") ? prevView : "home";
+      }
+      if (msg.force_home && view !== "home" && view !== "mirror") {
         view = "home";
         activeModId = "";
         focusIdx = 0;
@@ -984,8 +1254,10 @@
     }
   });
 
-  // Keyboard fallback for desktop / standalone testing
+  // Keyboard fallback ONLY for standalone desktop testing outside CEF (inside CEF, viper-nav
+  // is the single authoritative channel so synthetic key events can never double-fire).
   window.addEventListener("keydown", function (e) {
+    if (window.viper && window.viper.__installed) return;
     var map = {
       ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
       Enter: "select", Backspace: "back", Escape: "back",

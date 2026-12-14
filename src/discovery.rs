@@ -604,17 +604,24 @@ pub fn serialize_os_state(
         Err(_) => (100, 100, 0, 0),
     };
 
+    let now = viper_rt::sys::now_ms();
+    let menu_blocking = bus::any_menu_blocking(now);
+    let mirror_active = crate::mirror::state() != crate::mirror::MirrorState::Idle;
+
     let mut out = String::with_capacity(4096);
     out.push_str("{\"type\":\"os_state\",\"os\":true");
     out.push_str(&format!(",\"clock\":\"{clock}\""));
     out.push_str(&format!(",\"hp\":{hp},\"max_hp\":{max_hp},\"wanted\":{wanted},\"cash\":{cash}"));
     out.push_str(&format!(
-        ",\"theme\":\"{}\",\"theme_label\":\"{}\",\"grid_cols\":{},\"show_quick_trainer\":{},\"auto_open_home\":{},\"force_home\":{},\"vicenet_url\":\"{}\"",
+        ",\"theme\":\"{}\",\"theme_label\":\"{}\",\"grid_cols\":{},\"show_quick_trainer\":{},\"auto_open_home\":{},\"mirror_menus_in_phone\":{},\"menu_blocking\":{},\"mirror_active\":{},\"force_home\":{},\"vicenet_url\":\"{}\"",
         cfg.theme.slug(),
         json_escape(cfg.theme.label()),
         cfg.grid_cols,
         cfg.show_quick_trainer,
         cfg.auto_open_home,
+        cfg.mirror_menus_in_phone,
+        menu_blocking,
+        mirror_active,
         force_home,
         json_escape(&cfg.vicenet_url)
     ));
@@ -627,7 +634,7 @@ pub fn serialize_os_state(
         json_escape(trainer.weather_label())
     ));
     out.push_str(&format!(
-        ",\"diag\":{{\"producer\":{},\"hooks\":{},\"shm\":{},\"frames\":{},\"blits\":{},\"seq\":{},\"mod_count\":{},\"web_count\":{}}}",
+        ",\"diag\":{{\"producer\":{},\"hooks\":{},\"shm\":{},\"frames\":{},\"blits\":{},\"seq\":{},\"mod_count\":{},\"web_count\":{},\"mirror_hook\":{},\"mirror_captures\":{}}}",
         viper_rt::surface::producer_alive(),
         stats.hooks_installed,
         stats.shm_ready,
@@ -635,7 +642,9 @@ pub fn serialize_os_state(
         stats.phone_blits,
         stats.shm_seq,
         apps.iter().filter(|a| a.kind == AppKind::BusMod).count(),
-        apps.iter().filter(|a| a.kind == AppKind::WebApp).count()
+        apps.iter().filter(|a| a.kind == AppKind::WebApp).count(),
+        crate::mirror::is_hook_installed(),
+        crate::mirror::capture_count()
     ));
     out.push_str(&format!(",\"toast\":\"{}\"", json_escape(toast)));
 

@@ -11,7 +11,7 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 [[package]]
 name = "viper"
 version = "0.2.27-beta.1"
-source = "git+https://github.com/viper-community/viper?rev=6d537714ba34f79ee2bb34f3950ae1873e104033#6d537714ba34f79ee2bb34f3950ae1873e104033"
+source = "git+https://github.com/viper-community/viper?rev=a927aff7b3a21a8c2f9338c5176eb3630e3c8228#a927aff7b3a21a8c2f9338c5176eb3630e3c8228"
 dependencies = [
  "viper-rt",
 ]
@@ -19,20 +19,21 @@ dependencies = [
 [[package]]
 name = "viper-layout"
 version = "0.2.27-beta.1"
-source = "git+https://github.com/viper-community/viper?rev=6d537714ba34f79ee2bb34f3950ae1873e104033#6d537714ba34f79ee2bb34f3950ae1873e104033"
+source = "git+https://github.com/viper-community/viper?rev=a927aff7b3a21a8c2f9338c5176eb3630e3c8228#a927aff7b3a21a8c2f9338c5176eb3630e3c8228"
 
 [[package]]
 name = "viper-phone-os"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "viper",
+ "viper-layout",
  "viper-rt",
 ]
 
 [[package]]
 name = "viper-rt"
 version = "0.2.27-beta.1"
-source = "git+https://github.com/viper-community/viper?rev=6d537714ba34f79ee2bb34f3950ae1873e104033#6d537714ba34f79ee2bb34f3950ae1873e104033"
+source = "git+https://github.com/viper-community/viper?rev=a927aff7b3a21a8c2f9338c5176eb3630e3c8228#a927aff7b3a21a8c2f9338c5176eb3630e3c8228"
 dependencies = [
  "libm",
  "viper-layout",
@@ -42,4 +43,4 @@ dependencies = [
 [[package]]
 name = "viper-surface"
 version = "0.2.27-beta.1"
-source = "git+https://github.com/viper-community/viper?rev=6d537714ba34f79ee2bb34f3950ae1873e104033#6d537714ba34f79ee2bb34f3950ae1873e104033"
+source = "git+https://github.com/viper-community/viper?rev=a927aff7b3a21a8c2f9338c5176eb3630e3c8228#a927aff7b3a21a8c2f9338c5176eb3630e3c8228"

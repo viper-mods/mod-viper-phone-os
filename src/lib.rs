@@ -20,6 +20,7 @@ extern crate alloc;
 
 mod config;
 mod discovery;
+mod mirror;
 mod trainer;
 
 use alloc::format;
@@ -97,6 +98,7 @@ pub enum PhoneOsAction {
     Hello,
     Refresh,
     OpenMenu { module: String },
+    OpenClassicMenu { module: String },
     RunCmd { module: String, cmd: String },
     LaunchWeb { id: String },
     QtTpWaypoint,
@@ -114,6 +116,7 @@ pub enum PhoneOsAction {
     ToggleGrid,
     ToggleQuickTrainer,
     ToggleAutoHome,
+    ToggleMirrorMenus,
     ToggleViceNet,
     StockPhone,
     Unknown(String),
@@ -166,6 +169,11 @@ impl PhoneOsAction {
                     .or_else(|| json_str_field(raw, "id"))
                     .unwrap_or_default(),
             },
+            "open_classic_menu" => PhoneOsAction::OpenClassicMenu {
+                module: json_str_field(raw, "module")
+                    .or_else(|| json_str_field(raw, "id"))
+                    .unwrap_or_default(),
+            },
             "run_cmd" => PhoneOsAction::RunCmd {
                 module: json_str_field(raw, "module").unwrap_or_default(),
                 cmd: json_str_field(raw, "cmd").unwrap_or_default(),
@@ -196,6 +204,7 @@ impl PhoneOsAction {
             "toggle_grid" => PhoneOsAction::ToggleGrid,
             "toggle_quick_trainer" => PhoneOsAction::ToggleQuickTrainer,
             "toggle_auto_home" => PhoneOsAction::ToggleAutoHome,
+            "toggle_mirror_menus" => PhoneOsAction::ToggleMirrorMenus,
             "toggle_vicenet" => PhoneOsAction::ToggleViceNet,
             "stock_phone" => PhoneOsAction::StockPhone,
             other => PhoneOsAction::Unknown(other.to_string()),
@@ -379,6 +388,9 @@ impl PhoneApp for PhoneOsApp {
         match action {
             PhoneOsAction::Hello => {
                 self.state.borrow_mut().refresh_apps(g);
+                if let Some(mjson) = mirror::last_snapshot_json() {
+                    phone.send_json(&mjson);
+                }
             }
             PhoneOsAction::Refresh => {
                 let mut st = self.state.borrow_mut();
@@ -387,19 +399,55 @@ impl PhoneApp for PhoneOsApp {
                 st.set_toast(format!("Synced {n} apps on VIper Bus"));
             }
             PhoneOsAction::OpenMenu { module } => {
-                let menu_action = {
+                let (menu_action, mod_title, use_mirror) = {
                     let st = self.state.borrow();
-                    st.apps
-                        .iter()
-                        .find(|a| a.module == module)
+                    let app = st.apps.iter().find(|a| a.module == module);
+                    let action = app
                         .map(|a| a.menu_action.clone())
-                        .unwrap_or_else(|| "menu".to_string())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| "menu".to_string());
+                    let title = app
+                        .map(|a| a.title.clone())
+                        .unwrap_or_else(|| discovery::pretty_title(&module));
+                    (action, title, st.cfg.mirror_menus_in_phone && mirror::is_hook_installed())
                 };
+                if use_mirror {
+                    mirror::begin_session(&module, &mod_title, viper_rt::sys::now_ms());
+                } else {
+                    mirror::end_session("classic");
+                }
+                let ok = g.open_mod_menu(&module, &menu_action);
+                if !ok && use_mirror {
+                    mirror::end_session("open_failed");
+                }
+                let msg = if ok && use_mirror {
+                    format!("Opening {mod_title} in Phone...")
+                } else if ok {
+                    format!("{mod_title} classic menu active (Phone paused)")
+                } else {
+                    format!("Could not open {mod_title} menu")
+                };
+                self.state.borrow_mut().set_toast(msg);
+            }
+            PhoneOsAction::OpenClassicMenu { module } => {
+                let (menu_action, mod_title) = {
+                    let st = self.state.borrow();
+                    let app = st.apps.iter().find(|a| a.module == module);
+                    let action = app
+                        .map(|a| a.menu_action.clone())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| "menu".to_string());
+                    let title = app
+                        .map(|a| a.title.clone())
+                        .unwrap_or_else(|| discovery::pretty_title(&module));
+                    (action, title)
+                };
+                mirror::end_session("classic");
                 let ok = g.open_mod_menu(&module, &menu_action);
                 let msg = if ok {
-                    format!("Opened menu for {}", discovery::pretty_title(&module))
+                    format!("{mod_title} classic overlay open (Phone paused)")
                 } else {
-                    format!("Could not open {} menu", module)
+                    format!("Could not open {mod_title} menu")
                 };
                 self.state.borrow_mut().set_toast(msg);
             }
@@ -534,6 +582,20 @@ impl PhoneApp for PhoneOsApp {
                     "Auto-Open Homescreen: OFF"
                 });
             }
+            PhoneOsAction::ToggleMirrorMenus => {
+                let mut st = self.state.borrow_mut();
+                st.cfg.mirror_menus_in_phone = !st.cfg.mirror_menus_in_phone;
+                st.cfg.save(g);
+                let on = st.cfg.mirror_menus_in_phone;
+                if !on {
+                    mirror::end_session("disabled");
+                }
+                st.set_toast(if on {
+                    "Mod Menus in Phone: ON"
+                } else {
+                    "Mod Menus in Phone: OFF (Classic Overlay)"
+                });
+            }
             PhoneOsAction::ToggleViceNet => {
                 let mut st = self.state.borrow_mut();
                 if st.cfg.vicenet_url.is_empty() {
@@ -607,6 +669,8 @@ impl PhoneOsMenu {
                 .description("Pin the built-in Quick Trainer app on the Homescreen"),
             Row::toggle("Always Open on Homescreen", st.cfg.auto_open_home)
                 .description("Return to Homescreen when reopening the 3D phone"),
+            Row::toggle("Render Mod Menus Inside Phone", st.cfg.mirror_menus_in_phone)
+                .description("Show mod menus on the 3D phone when opened from Phone OS (keyboard hotkeys stay classic)"),
             Row::action("Quick Trainer: Heal & Max Armor")
                 .description("Restore full health, body armor & current clip"),
             Row::action("Quick Trainer: Clear Wanted Level")
@@ -644,15 +708,15 @@ impl MenuHandler for PhoneOsMenu {
                         p.set_rows(self.build_rows());
                     }
                 }
-                5 => {
+                6 => {
                     let msg = self.state.borrow().trainer.heal_and_armor(g)?;
                     let _ = g.notify(&msg);
                 }
-                6 => {
+                7 => {
                     let msg = self.state.borrow().trainer.clear_wanted(g)?;
                     let _ = g.notify(&msg);
                 }
-                7 => {
+                8 => {
                     self.state.borrow_mut().refresh_apps(g);
                     let n = self.state.borrow().apps.len();
                     let _ = g.notify(&format!("VIper Phone OS: Found {n} apps"));
@@ -677,6 +741,13 @@ impl MenuHandler for PhoneOsMenu {
                     4 => {
                         st.cfg.auto_open_home = on;
                         st.cfg.save(g);
+                    }
+                    5 => {
+                        st.cfg.mirror_menus_in_phone = on;
+                        st.cfg.save(g);
+                        if !on {
+                            mirror::end_session("disabled");
+                        }
                     }
                     _ => {}
                 }
@@ -709,6 +780,7 @@ fn register(m: &mut Mod) {
     // Startup: claim default 3D phone focus, log initial discovery & start maintenance timers
     let st_start = Rc::clone(&state);
     m.on_start(move |g| {
+        let mirror_ok = mirror::install();
         {
             let mut st = st_start.borrow_mut();
             st.refresh_apps(g);
@@ -717,7 +789,7 @@ fn register(m: &mut Mod) {
             let web_n = st.apps.iter().filter(|a| a.kind == AppKind::WebApp).count();
             let titles: Vec<String> = st.apps.iter().map(|a| a.title.clone()).collect();
             viper::log!(
-                "viper-phone-os v0.1.1 started: {total} apps ({mods_n} bus mods, {web_n} web apps) [{}]",
+                "viper-phone-os v0.1.2 started: {total} apps ({mods_n} bus mods, {web_n} web apps, mirror_hook={mirror_ok}) [{}]",
                 titles.join(", ")
             );
             if st.cfg.claim_phone_on_start {
@@ -725,9 +797,18 @@ fn register(m: &mut Mod) {
             }
         }
 
-        // Fast 50 ms tick: Super Jump trigger + controller LB+RB return-to-Homescreen when hosting a web app.
+        // Fast 50 ms tick: Super Jump trigger, mirror lifecycle watchdog, and controller LB+RB
+        // return-to-Homescreen when hosting a web app.
         let st_fast = Rc::clone(&st_start);
         g.every(50, move |g| {
+            let now = viper_rt::sys::now_ms();
+            if let Some(note) = mirror::tick_watchdog(
+                now,
+                viper_rt::bus::any_menu_blocking(now),
+                surface::is_phone_rendering(now),
+            ) {
+                st_fast.borrow_mut().set_toast(note);
+            }
             let (super_jump, hosting) = {
                 let st = st_fast.borrow();
                 (st.trainer.super_jump, st.hosted_web_app.is_some())
@@ -736,7 +817,6 @@ fn register(m: &mut Mod) {
                 st_fast.borrow().trainer.tick_super_jump(g);
             }
             if hosting {
-                let now = viper_rt::sys::now_ms();
                 let pad_state = pad::read_game_pad(now);
                 let chord = pad_state.is_down(PadButton::Lb) && pad_state.is_down(PadButton::Rb);
                 let mut trigger = false;
@@ -766,9 +846,10 @@ fn register(m: &mut Mod) {
         Ok(())
     });
 
-    // Cleanly revert trainer perks on unload.
+    // Cleanly revert trainer perks & restore Scaleform mirror vtable hook on unload.
     let st_unload = Rc::clone(&state);
     m.on_unload(move |g| {
+        mirror::uninstall();
         st_unload.borrow_mut().trainer.revert_all(g);
         Ok(())
     });
@@ -818,13 +899,15 @@ fn register(m: &mut Mod) {
         st.refresh_apps(g);
         let s = surface::stats();
         let summary = format!(
-            "apps={} hooks={} shm={} producer={} frames={} blits={}",
+            "apps={} hooks={} shm={} producer={} frames={} blits={} mirror_hook={} mirror_captures={}",
             st.apps.len(),
             s.hooks_installed,
             s.shm_ready,
             surface::producer_alive(),
             s.frames_uploaded,
-            s.phone_blits
+            s.phone_blits,
+            mirror::is_hook_installed(),
+            mirror::capture_count()
         );
         Ok(Args::new().with(summary.as_str()))
     });
@@ -851,6 +934,10 @@ mod tests {
         assert_eq!(
             PhoneOsAction::parse(r#"{"action":"open_menu","module":"viper-bundle"}"#),
             PhoneOsAction::OpenMenu { module: "viper-bundle".to_string() }
+        );
+        assert_eq!(
+            PhoneOsAction::parse(r#"{"action":"open_classic_menu","module":"viper-bundle"}"#),
+            PhoneOsAction::OpenClassicMenu { module: "viper-bundle".to_string() }
         );
         assert_eq!(
             PhoneOsAction::parse(r#"{"action":"run_cmd","module":"mod-a","cmd":"ping"}"#),
@@ -887,6 +974,7 @@ mod tests {
         assert_eq!(PhoneOsAction::parse(r#"{"action":"toggle_grid"}"#), PhoneOsAction::ToggleGrid);
         assert_eq!(PhoneOsAction::parse(r#"{"action":"toggle_quick_trainer"}"#), PhoneOsAction::ToggleQuickTrainer);
         assert_eq!(PhoneOsAction::parse(r#"{"action":"toggle_auto_home"}"#), PhoneOsAction::ToggleAutoHome);
+        assert_eq!(PhoneOsAction::parse(r#"{"action":"toggle_mirror_menus"}"#), PhoneOsAction::ToggleMirrorMenus);
         assert_eq!(PhoneOsAction::parse(r#"{"action":"toggle_vicenet"}"#), PhoneOsAction::ToggleViceNet);
         assert_eq!(PhoneOsAction::parse(r#"{"action":"stock_phone"}"#), PhoneOsAction::StockPhone);
     }

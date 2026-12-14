@@ -1,7 +1,7 @@
 [package]
 name = "viper-phone-os"
-description = "Interactive 3D in-hand Phone OS homescreen for GTA VI: Quick Trainer app, auto-discovered VIper Mod Hub app grid, hosted web phone apps (SYNDICATE OS & more), and live wallpaper themes."
-version = "0.1.1"
+description = "Interactive 3D in-hand Phone OS homescreen for GTA VI: Quick Trainer app, universal in-phone mod menu renderer for all VIper mods, auto-discovered Mod Hub app grid, hosted web phone apps (SYNDICATE OS & more), and live wallpaper themes."
+version = "0.1.2"
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false
@@ -13,8 +13,9 @@ name = "viper_phone_os"
 crate-type = ["cdylib"]
 
 [dependencies]
-viper = { git = "https://github.com/viper-community/viper", rev = "6d537714ba34f79ee2bb34f3950ae1873e104033" }
-viper-rt = { git = "https://github.com/viper-community/viper", rev = "6d537714ba34f79ee2bb34f3950ae1873e104033" }
+viper = { git = "https://github.com/viper-community/viper", rev = "a927aff7b3a21a8c2f9338c5176eb3630e3c8228" }
+viper-rt = { git = "https://github.com/viper-community/viper", rev = "a927aff7b3a21a8c2f9338c5176eb3630e3c8228" }
+viper-layout = { git = "https://github.com/viper-community/viper", rev = "a927aff7b3a21a8c2f9338c5176eb3630e3c8228" }
 
 [profile.dev]
 panic = "abort"
