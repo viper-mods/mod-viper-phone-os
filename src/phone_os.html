@@ -1,0 +1,1012 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=512,initial-scale=1">
+<title>VIper Phone OS</title>
+<style>
+  :root {
+    --bg1: #0b0820;
+    --bg2: #190d35;
+    --bg3: #091d36;
+    --glow1: rgba(255, 46, 147, 0.30);
+    --glow2: rgba(0, 229, 255, 0.24);
+    --surface: rgba(16, 18, 36, 0.78);
+    --surface-hi: rgba(34, 38, 72, 0.90);
+    --border: rgba(255, 255, 255, 0.13);
+    --text: #f8fafc;
+    --muted: #94a3b8;
+    --accent: #00e5ff;
+    --accent2: #ff2e93;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --focus: #00e5ff;
+    --focus-glow: rgba(0, 229, 255, 0.45);
+  }
+  html[data-theme="leonida_sunset"] {
+    --bg1: #1e0b18;
+    --bg2: #3b132a;
+    --bg3: #2a180d;
+    --glow1: rgba(255, 122, 0, 0.34);
+    --glow2: rgba(236, 72, 153, 0.30);
+    --surface: rgba(34, 16, 26, 0.78);
+    --surface-hi: rgba(62, 28, 44, 0.90);
+    --accent: #fb923c;
+    --accent2: #f43f5e;
+    --focus: #fbbf24;
+    --focus-glow: rgba(251, 191, 36, 0.45);
+  }
+  html[data-theme="midnight_glass"] {
+    --bg1: #050811;
+    --bg2: #0f172a;
+    --bg3: #111827;
+    --glow1: rgba(99, 102, 241, 0.26);
+    --glow2: rgba(56, 189, 248, 0.20);
+    --surface: rgba(15, 23, 42, 0.80);
+    --surface-hi: rgba(30, 41, 59, 0.92);
+    --accent: #60a5fa;
+    --accent2: #818cf8;
+    --focus: #38bdf8;
+    --focus-glow: rgba(56, 189, 248, 0.45);
+  }
+  html[data-theme="tactical"] {
+    --bg1: #070d0a;
+    --bg2: #0f1c16;
+    --bg3: #091310;
+    --glow1: rgba(16, 185, 129, 0.24);
+    --glow2: rgba(34, 197, 94, 0.16);
+    --surface: rgba(12, 24, 19, 0.84);
+    --surface-hi: rgba(20, 42, 33, 0.94);
+    --accent: #34d399;
+    --accent2: #10b981;
+    --focus: #4ade80;
+    --focus-glow: rgba(74, 222, 128, 0.45);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html, body {
+    width: 512px;
+    height: 1024px;
+    overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: var(--text);
+    background:
+      radial-gradient(420px 360px at 14% 10%, var(--glow1), transparent 72%),
+      radial-gradient(440px 420px at 88% 82%, var(--glow2), transparent 72%),
+      linear-gradient(165deg, var(--bg1) 0%, var(--bg2) 52%, var(--bg3) 100%);
+  }
+
+  #phone {
+    width: 512px;
+    height: 1024px;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+
+  /* ── Status Bar ────────────────────────────────────────── */
+  #status {
+    height: 56px;
+    padding: 14px 20px 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+    background: linear-gradient(180deg, rgba(0, 0, 0, 0.45), transparent);
+    flex-shrink: 0;
+  }
+  .st-left { display: flex; align-items: center; gap: 10px; }
+  .st-clock { font-size: 20px; font-weight: 800; letter-spacing: 0.5px; }
+  .st-dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--ok);
+    box-shadow: 0 0 8px var(--ok);
+  }
+  .st-right { display: flex; align-items: center; gap: 10px; }
+  .pill {
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 700;
+    background: rgba(255, 255, 255, 0.10);
+    border: 1px solid var(--border);
+  }
+  .pill.hp { color: #86efac; }
+  .pill.cash { color: #fde047; }
+  .pill.wanted { color: #fb7185; border-color: rgba(251, 113, 133, 0.5); background: rgba(225, 29, 72, 0.25); }
+  .pill.hidden { display: none; }
+
+  /* ── Main Viewport ─────────────────────────────────────── */
+  #main {
+    flex: 1;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    padding: 6px 18px 10px;
+  }
+
+  /* ── Homescreen Hero ───────────────────────────────────── */
+  .hero {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding: 6px 4px 12px;
+    flex-shrink: 0;
+  }
+  .hero-title {
+    font-size: 24px;
+    font-weight: 900;
+    letter-spacing: 0.4px;
+    background: linear-gradient(90deg, #ffffff 10%, var(--accent) 95%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .hero-sub {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--muted);
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+  }
+
+  /* ── App Grid ──────────────────────────────────────────── */
+  .grid-wrap {
+    flex: 1;
+    overflow-y: auto;
+    padding: 4px 2px 10px;
+    scrollbar-width: none;
+  }
+  .grid-wrap::-webkit-scrollbar { display: none; }
+
+  .app-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px 12px;
+  }
+  .app-grid.cols-4 {
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px 8px;
+  }
+
+  .app-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 10px 6px 8px;
+    border-radius: 22px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 2px solid transparent;
+    cursor: pointer;
+    transition: transform 0.08s ease, background 0.08s ease, border-color 0.08s ease;
+    position: relative;
+  }
+  .app-tile.focused {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: var(--focus);
+    box-shadow: 0 0 0 3px var(--focus-glow), 0 10px 24px rgba(0, 0, 0, 0.45);
+    transform: scale(1.04);
+  }
+  .app-icon {
+    width: 82px;
+    height: 82px;
+    border-radius: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 38px;
+    font-weight: 900;
+    color: #fff;
+    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+    box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.35), 0 8px 18px rgba(0, 0, 0, 0.38);
+    position: relative;
+  }
+  .app-grid.cols-4 .app-icon {
+    width: 66px;
+    height: 66px;
+    border-radius: 18px;
+    font-size: 30px;
+  }
+  .app-badge {
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    padding: 2px 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 900;
+    letter-spacing: 0.4px;
+    background: rgba(10, 12, 24, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.30);
+    color: var(--accent);
+  }
+  .app-badge.web { color: #ff7ab6; border-color: rgba(255, 122, 182, 0.55); }
+  .app-badge.os { color: #67e8f9; border-color: rgba(103, 232, 249, 0.55); }
+  .app-name {
+    margin-top: 8px;
+    font-size: 14px;
+    font-weight: 700;
+    text-align: center;
+    line-height: 1.15;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.75);
+  }
+  .app-grid.cols-4 .app-name { font-size: 12px; }
+
+  /* ── Bottom Dock (Homescreen) ──────────────────────────── */
+  .dock {
+    margin-top: 8px;
+    padding: 10px;
+    border-radius: 26px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    backdrop-filter: blur(12px);
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    flex-shrink: 0;
+  }
+  .dock-btn {
+    padding: 12px 8px;
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 2px solid transparent;
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 800;
+    text-align: center;
+    cursor: pointer;
+  }
+  .dock-btn.focused {
+    background: var(--surface-hi);
+    border-color: var(--focus);
+    box-shadow: 0 0 0 2px var(--focus-glow);
+  }
+
+  /* ── Sub-App Header & Tabs ─────────────────────────────── */
+  .app-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 0 12px;
+    flex-shrink: 0;
+  }
+  .home-btn {
+    padding: 10px 14px;
+    border-radius: 14px;
+    background: var(--surface);
+    border: 2px solid var(--border);
+    color: var(--text);
+    font-size: 15px;
+    font-weight: 800;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .home-btn.focused {
+    border-color: var(--focus);
+    background: var(--surface-hi);
+    box-shadow: 0 0 0 3px var(--focus-glow);
+  }
+  .app-hdr-title {
+    font-size: 22px;
+    font-weight: 900;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .app-hdr-tag {
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 800;
+    background: rgba(255, 255, 255, 0.10);
+    color: var(--accent);
+    border: 1px solid var(--border);
+  }
+
+  .tabs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-bottom: 12px;
+    flex-shrink: 0;
+  }
+  .tab-btn {
+    padding: 11px 6px;
+    border-radius: 14px;
+    background: var(--surface);
+    border: 2px solid var(--border);
+    color: var(--muted);
+    font-size: 15px;
+    font-weight: 800;
+    text-align: center;
+    cursor: pointer;
+  }
+  .tab-btn.active {
+    color: #fff;
+    background: linear-gradient(135deg, rgba(124, 58, 237, 0.55), rgba(0, 229, 255, 0.35));
+    border-color: rgba(255, 255, 255, 0.35);
+  }
+  .tab-btn.focused {
+    border-color: var(--focus);
+    box-shadow: 0 0 0 3px var(--focus-glow);
+  }
+
+  /* ── Scrollable List of Action Rows ────────────────────── */
+  .list {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    padding: 2px 2px 12px;
+    scrollbar-width: none;
+  }
+  .list::-webkit-scrollbar { display: none; }
+
+  .sec-label {
+    font-size: 12px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.9px;
+    color: var(--muted);
+    padding: 8px 4px 2px;
+  }
+
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 15px 16px;
+    border-radius: 16px;
+    background: var(--surface);
+    border: 2px solid var(--border);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .row.hero-row {
+    background: linear-gradient(135deg, rgba(124, 58, 237, 0.55), rgba(0, 229, 255, 0.32));
+    border-color: rgba(255, 255, 255, 0.28);
+  }
+  .row.focused {
+    background: var(--surface-hi);
+    border-color: var(--focus);
+    box-shadow: 0 0 0 3px var(--focus-glow);
+  }
+  .row-main { min-width: 0; flex: 1; }
+  .row-title { font-size: 17px; font-weight: 800; color: var(--text); }
+  .row-sub {
+    margin-top: 2px;
+    font-size: 13px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .row-val {
+    padding: 4px 11px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 900;
+    letter-spacing: 0.4px;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+  .row-val.on {
+    background: rgba(34, 197, 94, 0.24);
+    color: #86efac;
+    border: 1px solid rgba(34, 197, 94, 0.55);
+  }
+
+  .diag-card {
+    margin-top: 6px;
+    padding: 14px 16px;
+    border-radius: 16px;
+    background: rgba(0, 0, 0, 0.36);
+    border: 1px solid var(--border);
+    font-size: 13px;
+    line-height: 1.65;
+    color: #cbd5e1;
+    flex-shrink: 0;
+  }
+  .diag-card strong { color: var(--accent); }
+
+  .empty-note {
+    padding: 18px;
+    border-radius: 16px;
+    background: var(--surface);
+    border: 1px dashed var(--border);
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  /* ── Toast Banner ──────────────────────────────────────── */
+  #toast {
+    position: absolute;
+    left: 20px;
+    right: 20px;
+    bottom: 52px;
+    padding: 12px 16px;
+    border-radius: 14px;
+    background: rgba(8, 12, 26, 0.94);
+    border: 2px solid var(--accent);
+    color: #fff;
+    font-size: 15px;
+    font-weight: 800;
+    text-align: center;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6);
+    opacity: 0;
+    transform: translateY(12px);
+    pointer-events: none;
+    transition: opacity 0.14s ease, transform 0.14s ease;
+    z-index: 20;
+  }
+  #toast.show { opacity: 1; transform: translateY(0); }
+
+  /* ── Footer Hints ──────────────────────────────────────── */
+  #footer {
+    height: 44px;
+    padding: 0 18px 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--muted);
+    background: linear-gradient(0deg, rgba(0, 0, 0, 0.45), transparent);
+    flex-shrink: 0;
+  }
+</style>
+</head>
+<body>
+<div id="phone">
+  <div id="status">
+    <div class="st-left">
+      <span class="st-dot" id="st-dot"></span>
+      <span class="st-clock" id="st-clock">12:00</span>
+    </div>
+    <div class="st-right">
+      <span class="pill wanted hidden" id="st-wanted">★</span>
+      <span class="pill hp" id="st-hp">HP 100</span>
+      <span class="pill cash" id="st-cash">$0</span>
+    </div>
+  </div>
+
+  <div id="main"></div>
+  <div id="toast"></div>
+  <div id="footer">D-Pad: Move · A: Select · Y/Tab: Stock · B: Close</div>
+</div>
+
+<script>
+(function () {
+  var state = null;
+  var view = "home";          // "home" | "quick_trainer" | "mod" | "settings"
+  var activeModId = "";
+  var qtTab = 0;              // 0=Player, 1=Vehicles, 2=World
+  var focusIdx = 0;
+  var lastBodySig = "";
+  var lastToast = "";
+  var toastTimer = null;
+
+  var THEMES = [
+    { id: "vice_neon", label: "Vice Neon", sub: "Electric magenta & cyan" },
+    { id: "leonida_sunset", label: "Leonida Sunset", sub: "Warm dusk coral & amber" },
+    { id: "midnight_glass", label: "Midnight Glass", sub: "Sleek obsidian & sapphire" },
+    { id: "tactical", label: "Tactical", sub: "Low-glare emerald HUD" }
+  ];
+
+  function send(obj) {
+    try {
+      if (window.viper && typeof window.viper.send === "function") {
+        window.viper.send(JSON.stringify(obj));
+      }
+    } catch (_) {}
+  }
+
+  function showToast(msg) {
+    if (!msg) return;
+    var el = document.getElementById("toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      el.classList.remove("show");
+    }, 2400);
+  }
+
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function fmtCash(n) {
+    n = Math.floor(Number(n) || 0);
+    if (n >= 1000000) return "$" + (n / 1000000).toFixed(1) + "M";
+    if (n >= 1000) return "$" + (n / 1000).toFixed(1) + "K";
+    return "$" + n;
+  }
+
+  function updateStatusBar() {
+    if (!state) return;
+    document.documentElement.setAttribute("data-theme", state.theme || "vice_neon");
+    document.getElementById("st-clock").textContent = state.clock || "12:00";
+    document.getElementById("st-hp").textContent = "HP " + Math.max(0, Math.round(state.hp || 0));
+    document.getElementById("st-cash").textContent = fmtCash(state.cash);
+    var wEl = document.getElementById("st-wanted");
+    var w = Number(state.wanted) || 0;
+    if (w > 0) {
+      wEl.textContent = "★".repeat(Math.min(6, w));
+      wEl.classList.remove("hidden");
+    } else {
+      wEl.classList.add("hidden");
+    }
+    var dot = document.getElementById("st-dot");
+    dot.style.background = (state.diag && state.diag.producer) ? "var(--ok)" : "var(--warn)";
+  }
+
+  function updateDiagInPlace() {
+    if (view !== "settings" || !state || !state.diag) return;
+    var d = state.diag;
+    var el = document.getElementById("diag-live");
+    if (!el) return;
+    el.innerHTML =
+      "<div><strong>3D Phone:</strong> " + (d.producer ? "LIVE (CEF)" : "STANDBY") +
+      " · Hooks: " + (d.hooks ? "OK" : "OFF") + " · SHM: " + (d.shm ? "OK" : "OFF") + "</div>" +
+      "<div><strong>Frames:</strong> " + d.frames + " · <strong>Blits:</strong> " + d.blits + " · <strong>Seq:</strong> " + d.seq + "</div>" +
+      "<div><strong>Discovered:</strong> " + d.mod_count + " VIper mods · " + d.web_count + " Web apps</div>";
+  }
+
+  function bodySignature() {
+    if (!state) return "empty";
+    // Exclude volatile clock & frame counters so status bar / diag updates never rebuild DOM or reset focus!
+    return JSON.stringify({
+      view: view,
+      activeModId: activeModId,
+      qtTab: qtTab,
+      theme: state.theme,
+      grid_cols: state.grid_cols,
+      show_quick_trainer: state.show_quick_trainer,
+      auto_open_home: state.auto_open_home,
+      trainer: state.trainer,
+      apps: state.apps
+    });
+  }
+
+  function getFocusable() {
+    return Array.prototype.slice.call(document.querySelectorAll("#main [data-focus]"));
+  }
+
+  function applyFocus() {
+    var items = getFocusable();
+    if (items.length === 0) {
+      focusIdx = 0;
+      return;
+    }
+    if (focusIdx < 0) focusIdx = items.length - 1;
+    if (focusIdx >= items.length) focusIdx = 0;
+    for (var i = 0; i < items.length; i++) {
+      if (i === focusIdx) {
+        items[i].classList.add("focused");
+        try { items[i].scrollIntoView({ block: "nearest" }); } catch (_) {}
+      } else {
+        items[i].classList.remove("focused");
+      }
+    }
+  }
+
+  function goHome() {
+    view = "home";
+    activeModId = "";
+    focusIdx = 0;
+    render(true);
+  }
+
+  function render(force) {
+    if (!state) return;
+    updateStatusBar();
+    var sig = bodySignature();
+    if (!force && sig === lastBodySig) {
+      updateDiagInPlace();
+      return;
+    }
+    lastBodySig = sig;
+
+    var main = document.getElementById("main");
+    var footer = document.getElementById("footer");
+
+    if (view === "home") {
+      var apps = state.apps || [];
+      var cols = state.grid_cols === 4 ? 4 : 3;
+      var html =
+        '<div class="hero">' +
+          '<div class="hero-title">VIper Phone OS</div>' +
+          '<div class="hero-sub">' + apps.length + ' Apps</div>' +
+        '</div>' +
+        '<div class="grid-wrap"><div class="app-grid ' + (cols === 4 ? 'cols-4' : '') + '">';
+
+      for (var i = 0; i < apps.length; i++) {
+        var a = apps[i];
+        var badgeCls = a.kind === "webapp" ? "web" : (a.kind === "builtin" ? "os" : "");
+        html +=
+          '<div class="app-tile" data-focus="1" data-role="grid" data-idx="' + i + '" data-app-id="' + esc(a.id) + '">' +
+            '<div class="app-icon" style="background:linear-gradient(145deg,' + esc(a.ca) + ',' + esc(a.cb) + ')">' +
+              esc(a.glyph) +
+              '<span class="app-badge ' + badgeCls + '">' + esc(a.badge) + '</span>' +
+            '</div>' +
+            '<div class="app-name">' + esc(a.title) + '</div>' +
+          '</div>';
+      }
+
+      html +=
+        '</div></div>' +
+        '<div class="dock">' +
+          '<div class="dock-btn" data-focus="1" data-role="dock" data-dock="trainer">⚡ Trainer</div>' +
+          '<div class="dock-btn" data-focus="1" data-role="dock" data-dock="refresh">↻ Scan Mods</div>' +
+          '<div class="dock-btn" data-focus="1" data-role="dock" data-dock="settings">⚙ Settings</div>' +
+        '</div>';
+
+      main.innerHTML = html;
+      footer.textContent = "D-Pad: Move · A: Open · Y/Tab: Stock · B: Close";
+    } else if (view === "quick_trainer") {
+      var tr = state.trainer || {};
+      var html =
+        '<div class="app-header">' +
+          '<div class="home-btn" data-focus="1" data-act="go_home">◀ Home</div>' +
+          '<div class="app-hdr-title">Quick Trainer</div>' +
+          '<div class="app-hdr-tag">OS</div>' +
+        '</div>' +
+        '<div class="tabs">' +
+          '<div class="tab-btn ' + (qtTab === 0 ? 'active' : '') + '" data-focus="1" data-act="qt_tab" data-tab="0">Player</div>' +
+          '<div class="tab-btn ' + (qtTab === 1 ? 'active' : '') + '" data-focus="1" data-act="qt_tab" data-tab="1">Vehicles</div>' +
+          '<div class="tab-btn ' + (qtTab === 2 ? 'active' : '') + '" data-focus="1" data-act="qt_tab" data-tab="2">World</div>' +
+        '</div>' +
+        '<div class="list">';
+
+      if (qtTab === 0) {
+        html += rowHtml("qt_tp_wp", "", "Teleport to Waypoint", "Warp straight to your map marker", "GO", false, true);
+        html += rowHtml("qt_heal", "", "Heal & Max Armor", "Restore health, armor & current clip", "RUN", false, false);
+        html += rowHtml("qt_clear_wanted", "", "Clear Wanted Level", "Drop police pursuit immediately", "CLEAR", false, false);
+        html += rowHtml("qt_toggle_never_wanted", "", "Never Wanted", "Keep law enforcement off your back", tr.never_wanted ? "ON" : "OFF", !!tr.never_wanted, false);
+        html += rowHtml("qt_toggle_god", "", "God Mode", "Invincible across hits & respawns", tr.god ? "ON" : "OFF", !!tr.god, false);
+        html += rowHtml("qt_toggle_super_run", "", "Super Run", "Boost sprint speed to 1.49x", tr.super_run ? "ON" : "OFF", !!tr.super_run, false);
+        html += rowHtml("qt_toggle_super_jump", "", "Super Jump", "High-velocity leap on Jump press", tr.super_jump ? "ON" : "OFF", !!tr.super_jump, false);
+      } else if (qtTab === 1) {
+        html += rowHtml("qt_repair_veh", "", "Repair & Flip Vehicle", "Fix body damage and right upright", "FIX", false, true);
+        html += '<div class="sec-label">Spawn Favorite Vehicles</div>';
+        var favs = state.fav_vehicles || [];
+        for (var v = 0; v < favs.length; v++) {
+          html += rowHtml("qt_spawn_veh", favs[v].id, favs[v].label, "Spawn ahead of player", "SPAWN", false, false);
+        }
+      } else {
+        html += '<div class="sec-label">Time of Day</div>';
+        var times = state.times || [];
+        for (var ti = 0; ti < times.length; ti++) {
+          html += rowHtml("qt_time", times[ti].id, times[ti].label, "Set Leonida clock", "SET", false, false);
+        }
+        html += '<div class="sec-label">Weather (' + esc(tr.weather || "Extra Sunny") + ')</div>';
+        var weathers = state.weathers || [];
+        for (var wi = 0; wi < weathers.length; wi++) {
+          var isCur = (tr.weather === weathers[wi].label);
+          html += rowHtml("qt_weather", weathers[wi].id, weathers[wi].label, "Apply weather immediately", isCur ? "ACTIVE" : "SET", isCur, false);
+        }
+      }
+
+      html += '</div>';
+      main.innerHTML = html;
+      footer.textContent = "LB/RB: Tabs · A: Activate · ◀ Home: Exit";
+    } else if (view === "mod") {
+      var mod = null;
+      var list = state.apps || [];
+      for (var m = 0; m < list.length; m++) {
+        if (list[m].id === activeModId) { mod = list[m]; break; }
+      }
+      if (!mod) {
+        goHome();
+        return;
+      }
+      var html =
+        '<div class="app-header">' +
+          '<div class="home-btn" data-focus="1" data-act="go_home">◀ Home</div>' +
+          '<div class="app-hdr-title">' + esc(mod.title) + '</div>' +
+          '<div class="app-hdr-tag">MOD</div>' +
+        '</div>' +
+        '<div class="list">';
+
+      if (mod.has_menu) {
+        html += rowHtml("open_menu", mod.module, "Open " + mod.title + " Menu", "Launches this mod's interactive menu", "OPEN", true, true);
+      }
+
+      var cmds = mod.cmds || [];
+      if (cmds.length > 0) {
+        html += '<div class="sec-label">Registered Bus Actions (' + cmds.length + ')</div>';
+        for (var c = 0; c < cmds.length; c++) {
+          html +=
+            '<div class="row" data-focus="1" data-act="run_cmd" data-mod="' + esc(mod.module) + '" data-cmd="' + esc(cmds[c].name) + '">' +
+              '<div class="row-main">' +
+                '<div class="row-title">' + esc(cmds[c].name) + '</div>' +
+                '<div class="row-sub">' + esc(cmds[c].help || "Invoke mod bus command") + '</div>' +
+              '</div>' +
+              '<div class="row-val">RUN</div>' +
+            '</div>';
+        }
+      } else if (!mod.has_menu) {
+        html += '<div class="empty-note">This mod is loaded on the VIper Bus but exposes no parameterless commands yet.</div>';
+      } else {
+        html += '<div class="empty-note">Tap <strong>Open Menu</strong> above to control all ' + esc(mod.title) + ' options right from your phone.</div>';
+      }
+
+      html += '</div>';
+      main.innerHTML = html;
+      footer.textContent = "A: Run / Open Menu · LB: Homescreen · B: Close";
+    } else if (view === "settings") {
+      var html =
+        '<div class="app-header">' +
+          '<div class="home-btn" data-focus="1" data-act="go_home">◀ Home</div>' +
+          '<div class="app-hdr-title">Phone OS Settings</div>' +
+          '<div class="app-hdr-tag">v0.1.0</div>' +
+        '</div>' +
+        '<div class="list">' +
+          '<div class="sec-label">Wallpaper Theme</div>';
+
+      for (var t = 0; t < THEMES.length; t++) {
+        var active = state.theme === THEMES[t].id;
+        html += rowHtml("set_theme", THEMES[t].id, THEMES[t].label, THEMES[t].sub, active ? "ACTIVE" : "USE", active, false);
+      }
+
+      html += '<div class="sec-label">Homescreen Options</div>';
+      html += rowHtml("toggle_grid", "", "App Grid Density", "Columns shown on Homescreen", (state.grid_cols === 4 ? "4 COLS" : "3 COLS"), true, false);
+      html += rowHtml("toggle_quick_trainer", "", "Quick Trainer App", "Show built-in Trainer on Homescreen", state.show_quick_trainer ? "ON" : "OFF", !!state.show_quick_trainer, false);
+      html += rowHtml("toggle_auto_home", "", "Open on Homescreen", "Reset to Homescreen on phone open", state.auto_open_home ? "ON" : "OFF", !!state.auto_open_home, false);
+      html += rowHtml("stock_phone", "", "Switch to Stock Phone", "Toggle back anytime with Y / Tab", "STOCK", false, false);
+      html += '<div class="sec-label">Live 3D Phone Diagnostics</div>';
+      html += '<div class="diag-card" id="diag-live"></div>';
+      html += '</div>';
+
+      main.innerHTML = html;
+      updateDiagInPlace();
+      footer.textContent = "A: Change · LB: Homescreen · Y/Tab: Stock";
+    }
+
+    bindClicks();
+    applyFocus();
+  }
+
+  function rowHtml(act, id, title, sub, val, isOn, isHero) {
+    return (
+      '<div class="row' + (isHero ? ' hero-row' : '') + '" data-focus="1" data-act="' + esc(act) + '" data-id="' + esc(id) + '">' +
+        '<div class="row-main">' +
+          '<div class="row-title">' + esc(title) + '</div>' +
+          '<div class="row-sub">' + esc(sub) + '</div>' +
+        '</div>' +
+        '<div class="row-val' + (isOn ? ' on' : '') + '">' + esc(val) + '</div>' +
+      '</div>'
+    );
+  }
+
+  function bindClicks() {
+    var items = getFocusable();
+    for (var i = 0; i < items.length; i++) {
+      (function (idx, el) {
+        el.onclick = function () {
+          focusIdx = idx;
+          applyFocus();
+          activateFocused();
+        };
+      })(i, items[i]);
+    }
+  }
+
+  function activateFocused() {
+    var items = getFocusable();
+    var el = items[focusIdx];
+    if (!el) return;
+
+    if (view === "home") {
+      var role = el.getAttribute("data-role");
+      if (role === "dock") {
+        var d = el.getAttribute("data-dock");
+        if (d === "trainer") { view = "quick_trainer"; focusIdx = 0; render(true); }
+        else if (d === "settings") { view = "settings"; focusIdx = 0; render(true); }
+        else if (d === "refresh") { send({ action: "refresh" }); showToast("Scanning VIper Bus & Web Apps..."); }
+        return;
+      }
+      var appId = el.getAttribute("data-app-id");
+      var apps = (state && state.apps) || [];
+      var app = null;
+      for (var i = 0; i < apps.length; i++) {
+        if (apps[i].id === appId) { app = apps[i]; break; }
+      }
+      if (!app) return;
+      if (app.id === "builtin:quick_trainer") {
+        view = "quick_trainer"; focusIdx = 0; render(true);
+      } else if (app.id === "builtin:settings") {
+        view = "settings"; focusIdx = 0; render(true);
+      } else if (app.kind === "webapp") {
+        showToast("Launching " + app.title + "...");
+        send({ action: "launch_web", id: app.module });
+      } else if (app.kind === "mod") {
+        activeModId = app.id;
+        view = "mod";
+        focusIdx = 0;
+        render(true);
+      }
+      return;
+    }
+
+    var act = el.getAttribute("data-act");
+    if (act === "go_home") { goHome(); return; }
+    if (act === "qt_tab") {
+      qtTab = Number(el.getAttribute("data-tab")) || 0;
+      focusIdx = qtTab + 1;
+      render(true);
+      return;
+    }
+    if (act === "run_cmd") {
+      send({ action: "run_cmd", module: el.getAttribute("data-mod") || "", cmd: el.getAttribute("data-cmd") || "" });
+      return;
+    }
+    if (act === "open_menu") {
+      send({ action: "open_menu", module: el.getAttribute("data-id") || "" });
+      return;
+    }
+    if (act) {
+      var payload = { action: act };
+      var id = el.getAttribute("data-id");
+      if (id) payload.id = id;
+      send(payload);
+    }
+  }
+
+  function handleNav(dir) {
+    var items = getFocusable();
+    if (items.length === 0) return false;
+
+    if (dir === "home") {
+      if (view !== "home") { goHome(); return true; }
+      return false;
+    }
+    if (dir === "back") {
+      if (view !== "home") { goHome(); return true; }
+      return false; // Let B close the 3D phone cleanly from Homescreen
+    }
+    if (dir === "next" || dir === "prev") {
+      if (view === "quick_trainer") {
+        qtTab = (qtTab + (dir === "next" ? 1 : 2)) % 3;
+        focusIdx = 0;
+        render(true);
+        return true;
+      }
+      if (dir === "prev" && view !== "home") {
+        goHome();
+        return true;
+      }
+      return false;
+    }
+    if (dir === "select") {
+      activateFocused();
+      return true;
+    }
+
+    if (view === "home") {
+      var cols = (state && state.grid_cols === 4) ? 4 : 3;
+      var gridCount = 0;
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].getAttribute("data-role") === "grid") gridCount++;
+      }
+      var dockStart = gridCount;
+
+      if (dir === "right") {
+        focusIdx = (focusIdx + 1) % items.length;
+      } else if (dir === "left") {
+        focusIdx = (focusIdx - 1 + items.length) % items.length;
+      } else if (dir === "down") {
+        if (focusIdx < gridCount) {
+          var next = focusIdx + cols;
+          if (next < gridCount) {
+            focusIdx = next;
+          } else {
+            // Jump to matching column in 3-button dock
+            var col = focusIdx % cols;
+            var dockOff = Math.min(2, Math.floor((col * 3) / cols));
+            focusIdx = Math.min(items.length - 1, dockStart + dockOff);
+          }
+        } else {
+          // Wrap dock -> top row
+          var dCol = focusIdx - dockStart;
+          focusIdx = Math.min(gridCount - 1, dCol);
+        }
+      } else if (dir === "up") {
+        if (focusIdx >= dockStart) {
+          var lastRowStart = Math.floor((gridCount - 1) / cols) * cols;
+          var target = lastRowStart + Math.min(cols - 1, focusIdx - dockStart);
+          focusIdx = Math.min(gridCount - 1, Math.max(0, target));
+        } else if (focusIdx - cols >= 0) {
+          focusIdx -= cols;
+        } else {
+          focusIdx = Math.min(items.length - 1, dockStart + Math.min(2, focusIdx));
+        }
+      }
+      applyFocus();
+      return true;
+    }
+
+    // Vertical list navigation in sub-apps
+    if (dir === "down" || dir === "right") {
+      focusIdx = (focusIdx + 1) % items.length;
+      applyFocus();
+      return true;
+    }
+    if (dir === "up" || dir === "left") {
+      focusIdx = (focusIdx - 1 + items.length) % items.length;
+      applyFocus();
+      return true;
+    }
+    return false;
+  }
+
+  function onMessage(raw) {
+    try {
+      var msg = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (!msg || msg.type !== "os_state") return;
+      state = msg;
+      if (msg.force_home && view !== "home") {
+        view = "home";
+        activeModId = "";
+        focusIdx = 0;
+      }
+      if (msg.toast && msg.toast !== lastToast) {
+        lastToast = msg.toast;
+        showToast(msg.toast);
+      }
+      render(false);
+    } catch (_) {}
+  }
+
+  // Primary CEF host nav events
+  window.addEventListener("viper-nav", function (e) {
+    var dir = e && e.detail && e.detail.dir;
+    if (dir && handleNav(dir)) {
+      e.preventDefault();
+    }
+  });
+
+  // Keyboard fallback for desktop / standalone testing
+  window.addEventListener("keydown", function (e) {
+    var map = {
+      ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
+      Enter: "select", Backspace: "back", Escape: "back",
+      KeyQ: "prev", KeyE: "next", Home: "home"
+    };
+    var dir = map[e.code];
+    if (dir && handleNav(dir)) {
+      e.preventDefault();
+    }
+  });
+
+  // Wire VIper bridge (CEF + Servo fallback)
+  window.viper = window.viper || {};
+  window.viper.onmessage = onMessage;
+  window.addEventListener("vipermessage", function (e) { onMessage(e.detail); });
+  window.viper.oninput = function (ev) {
+    if (!ev) return;
+    var codes = { 0: "up", 1: "down", 2: "left", 3: "right", 4: "select", 5: "back", 6: "home", 7: "next", 8: "prev" };
+    var dir = codes[ev.code];
+    if (dir) handleNav(dir);
+  };
+
+  send({ action: "hello" });
+})();
+</script>
+</body>
+</html>

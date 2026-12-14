@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>VIper Phone OS Settings</title>
+<style>
+  :root {
+    --surface: rgba(255, 255, 255, 0.04);
+    --border: rgba(255, 255, 255, 0.09);
+    --border-hi: rgba(255, 255, 255, 0.18);
+    --text: #f4f6fb;
+    --text-dim: #9aa4bf;
+    --text-muted: #687391;
+    --pink: #ff3e8a;
+    --amber: #ff9a44;
+    --cyan: #22d3ee;
+    --green: #34d399;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: transparent;
+    color: var(--text);
+    font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+    padding: 2px;
+  }
+  .stack { display: flex; flex-direction: column; gap: 12px; }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 13px 14px;
+  }
+  .section-title {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--cyan);
+    margin-bottom: 10px;
+  }
+  .theme-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .theme-chip {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 9px 11px;
+    border-radius: 9px;
+    background: rgba(10, 12, 19, 0.72);
+    border: 1px solid var(--border);
+    cursor: pointer;
+    user-select: none;
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  .theme-chip:hover { border-color: var(--border-hi); }
+  .theme-chip.active {
+    border-color: rgba(255, 62, 138, 0.55);
+    background: rgba(255, 62, 138, 0.10);
+  }
+  .swatch {
+    width: 22px;
+    height: 22px;
+    border-radius: 7px;
+    flex-shrink: 0;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+  }
+  .theme-copy strong { display: block; font-size: 12.5px; font-weight: 600; }
+  .theme-copy span { font-size: 11px; color: var(--text-dim); }
+  .toggle-list { display: flex; flex-direction: column; gap: 12px; }
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .toggle-copy strong { display: block; font-size: 13px; font-weight: 600; }
+  .toggle-copy span { font-size: 11.5px; color: var(--text-dim); }
+  .switch { position: relative; display: inline-flex; align-items: center; cursor: pointer; flex-shrink: 0; }
+  .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+  .track {
+    width: 40px; height: 22px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid var(--border-hi);
+    position: relative;
+    transition: background 0.18s ease;
+  }
+  .thumb {
+    position: absolute; top: 2px; left: 2px;
+    width: 16px; height: 16px; border-radius: 50%;
+    background: #fff;
+    transition: transform 0.18s ease;
+  }
+  .switch input:checked + .track {
+    background: linear-gradient(135deg, var(--pink), var(--amber));
+    border-color: transparent;
+  }
+  .switch input:checked + .track .thumb { transform: translateX(18px); }
+  .seg {
+    display: inline-flex;
+    background: rgba(10, 12, 19, 0.8);
+    border: 1px solid var(--border-hi);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .seg button {
+    border: none;
+    border-radius: 0;
+    padding: 5px 12px;
+    font-size: 12px;
+    background: transparent;
+    color: var(--text-dim);
+  }
+  .seg button.active {
+    background: linear-gradient(135deg, var(--pink), var(--amber));
+    color: #fff;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field label { font-size: 11px; font-weight: 500; color: var(--text-dim); }
+  input[type="text"] {
+    width: 100%;
+    background: rgba(10, 12, 19, 0.85);
+    border: 1px solid var(--border-hi);
+    border-radius: 8px;
+    color: var(--text);
+    padding: 7px 9px;
+    font-size: 12.5px;
+    font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+    outline: none;
+  }
+  input[type="text"]:focus { border-color: var(--pink); }
+  .preview {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 9px;
+    background: rgba(10, 12, 19, 0.6);
+    border: 1px solid var(--border);
+  }
+  .preview-text { font-size: 12px; color: var(--text-dim); }
+  .pill {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(52, 211, 153, 0.16);
+    color: var(--green);
+    border: 1px solid rgba(52, 211, 153, 0.35);
+    white-space: nowrap;
+  }
+  .footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .status { font-size: 12px; color: var(--text-muted); }
+  .status.ok { color: var(--green); }
+  .status code {
+    font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+    font-size: 11px;
+    color: var(--text-dim);
+  }
+  .actions { display: flex; gap: 8px; }
+  button {
+    border: 1px solid var(--border-hi);
+    border-radius: 8px;
+    padding: 7px 14px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    color: var(--text);
+    background: rgba(255, 255, 255, 0.06);
+  }
+  button.primary {
+    border-color: transparent;
+    background: linear-gradient(135deg, var(--pink), var(--amber));
+    color: #fff;
+  }
+</style>
+</head>
+<body>
+  <div class="stack">
+    <div class="card">
+      <div class="section-title">Homescreen Wallpaper Theme</div>
+      <div class="theme-grid" id="themeGrid"></div>
+    </div>
+
+    <div class="card">
+      <div class="section-title">Homescreen &amp; Built-In Apps</div>
+      <div class="toggle-list">
+        <div class="toggle-row">
+          <div class="toggle-copy">
+            <strong>App Grid Columns</strong>
+            <span>Choose compact 4-column icons or large 3-column icons on the 3D phone.</span>
+          </div>
+          <div class="seg" id="gridSeg">
+            <button type="button" data-cols="3" class="active">3 Cols</button>
+            <button type="button" data-cols="4">4 Cols</button>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div class="toggle-copy">
+            <strong>Quick Trainer App</strong>
+            <span>Include the native 3D phone Trainer app (teleport, heal, wanted, vehicles, weather, time).</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="show_quick_trainer" checked />
+            <span class="track"><span class="thumb"></span></span>
+          </label>
+        </div>
+
+        <div class="toggle-row">
+          <div class="toggle-copy">
+            <strong>Auto-Open Homescreen</strong>
+            <span>Start on the Homescreen each time you open the phone (off remembers the last app).</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="auto_open_home" checked />
+            <span class="track"><span class="thumb"></span></span>
+          </label>
+        </div>
+
+        <div class="toggle-row">
+          <div class="toggle-copy">
+            <strong>Claim 3D Phone on Startup</strong>
+            <span>Show VIper Phone OS as your default 3D phone launcher when other phone apps are installed.</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="claim_phone_on_start" checked />
+            <span class="track"><span class="thumb"></span></span>
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="section-title">Hotkeys</div>
+      <div class="grid">
+        <div class="field">
+          <label for="key_menu">Fallback OS Menu Key</label>
+          <input type="text" id="key_menu" value="Alt+P" placeholder="Alt+P" />
+        </div>
+        <div class="field">
+          <label for="key_home">Return to Homescreen Key</label>
+          <input type="text" id="key_home" value="Home" placeholder="Home" />
+        </div>
+      </div>
+    </div>
+
+    <div class="preview">
+      <span class="preview-text" id="previewText">Vice Neon · 3-col grid · Quick Trainer ON · Alt+P</span>
+      <span class="pill">3D Phone Ready</span>
+    </div>
+
+    <div class="footer">
+      <div class="status" id="status">Saved to <code>mods/viper_phone_os.toml</code></div>
+      <div class="actions">
+        <button type="button" id="resetBtn">Defaults</button>
+        <button type="button" class="primary" id="saveBtn">Save</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+  const THEMES = [
+    { id: "vice_neon",      name: "Vice Neon",      sub: "Pink + Cyan",    grad: "linear-gradient(135deg,#ff2e88,#00e5ff)" },
+    { id: "leonida_sunset", name: "Leonida Sunset", sub: "Coral + Gold",   grad: "linear-gradient(135deg,#ff5f6d,#ffc371)" },
+    { id: "midnight_glass", name: "Midnight Glass", sub: "Indigo + Ice",   grad: "linear-gradient(135deg,#4f46e5,#38bdf8)" },
+    { id: "tactical",       name: "Tactical",       sub: "Emerald + Slate",grad: "linear-gradient(135deg,#10b981,#1e293b)" },
+  ];
+
+  const $ = (id) => document.getElementById(id);
+  let activeTheme = "vice_neon";
+  let gridCols = 3;
+
+  const grid = $("themeGrid");
+  THEMES.forEach((t) => {
+    const el = document.createElement("div");
+    el.className = "theme-chip" + (t.id === activeTheme ? " active" : "");
+    el.dataset.theme = t.id;
+    el.innerHTML = `<span class="swatch" style="background:${t.grad}"></span>
+      <div class="theme-copy"><strong>${t.name}</strong><span>${t.sub}</span></div>`;
+    el.addEventListener("click", () => {
+      activeTheme = t.id;
+      syncThemeChips();
+      updatePreview();
+    });
+    grid.appendChild(el);
+  });
+
+  function syncThemeChips() {
+    grid.querySelectorAll(".theme-chip").forEach((c) => {
+      c.classList.toggle("active", c.dataset.theme === activeTheme);
+    });
+  }
+
+  function syncGridSeg() {
+    $("gridSeg").querySelectorAll("button").forEach((b) => {
+      b.classList.toggle("active", Number(b.dataset.cols) === gridCols);
+    });
+  }
+
+  $("gridSeg").querySelectorAll("button").forEach((b) => {
+    b.addEventListener("click", () => {
+      gridCols = Number(b.dataset.cols) === 4 ? 4 : 3;
+      syncGridSeg();
+      updatePreview();
+    });
+  });
+
+  function updatePreview() {
+    const t = THEMES.find((x) => x.id === activeTheme) || THEMES[0];
+    const qt = $("show_quick_trainer").checked ? "Quick Trainer ON" : "Quick Trainer OFF";
+    const menu = $("key_menu").value.trim() || "Alt+P";
+    $("previewText").textContent = `${t.name} · ${gridCols}-col grid · ${qt} · ${menu}`;
+  }
+
+  function boolOr(v, fb) { return v !== undefined ? Boolean(v) : fb; }
+
+  function applyState(parsed) {
+    const keys = parsed.keys || {};
+    const mod = parsed.mod || {};
+    activeTheme = THEMES.some((t) => t.id === mod.theme) ? mod.theme : "vice_neon";
+    gridCols = Number(mod.grid_cols) === 4 ? 4 : 3;
+    $("show_quick_trainer").checked = boolOr(mod.show_quick_trainer, true);
+    $("auto_open_home").checked = boolOr(mod.auto_open_home, true);
+    $("claim_phone_on_start").checked = boolOr(mod.claim_phone_on_start, true);
+    $("key_menu").value = keys.menu || "Alt+P";
+    $("key_home").value = keys.phone_os_home || "Home";
+    syncThemeChips();
+    syncGridSeg();
+    updatePreview();
+  }
+
+  function collectParsed() {
+    return {
+      keys: {
+        menu: ($("key_menu").value || "Alt+P").trim(),
+        phone_os_home: ($("key_home").value || "Home").trim(),
+      },
+      mod: {
+        theme: activeTheme,
+        grid_cols: gridCols,
+        show_quick_trainer: $("show_quick_trainer").checked,
+        auto_open_home: $("auto_open_home").checked,
+        claim_phone_on_start: $("claim_phone_on_start").checked,
+      },
+    };
+  }
+
+  ["show_quick_trainer", "auto_open_home", "claim_phone_on_start"].forEach((id) => {
+    $(id).addEventListener("change", updatePreview);
+  });
+  ["key_menu", "key_home"].forEach((id) => $(id).addEventListener("input", updatePreview));
+
+  $("saveBtn").addEventListener("click", () => {
+    if (window.viperMod && window.viperMod.saveParsed) {
+      window.viperMod.saveParsed(collectParsed());
+    }
+    const st = $("status");
+    st.textContent = "Settings saved!";
+    st.className = "status ok";
+    setTimeout(() => {
+      st.innerHTML = "Saved to <code>mods/viper_phone_os.toml</code>";
+      st.className = "status";
+    }, 2200);
+  });
+
+  $("resetBtn").addEventListener("click", () => {
+    applyState({
+      keys: { menu: "Alt+P", phone_os_home: "Home" },
+      mod: {
+        theme: "vice_neon",
+        grid_cols: 3,
+        show_quick_trainer: true,
+        auto_open_home: true,
+        claim_phone_on_start: true,
+      },
+    });
+  });
+
+  updatePreview();
+  if (window.viperMod && window.viperMod.onConfig) {
+    window.viperMod.onConfig((_raw, parsed) => applyState(parsed));
+  }
+</script>
+</body>
+</html>

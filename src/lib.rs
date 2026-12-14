@@ -1,0 +1,821 @@
+//! **VIper Phone OS** (`viper-phone-os` v0.1.0) — Interactive 3D in-hand Phone OS homescreen
+//! for GTA VI (VIper).
+//!
+//! Renders an iOS / GTA VI-style Homescreen App Grid directly onto Jason & Lucia's 3D in-hand
+//! phone screen (`512×1024`), featuring:
+//! - Built-in **Quick Trainer** app (Teleport to Waypoint, Heal & Max Armor, Clear/Never Wanted,
+//!   God Mode, Super Run, Super Jump, Repair & Flip Vehicle, Favorite Vehicle Spawner, Time &
+//!   Weather).
+//! - Dynamic **Mod Hub** auto-discovering all loaded VIper mods via the shared VIper Bus
+//!   (`Game::mod_menus()` & `Game::exports()`) with 1-tap **Open Menu** & clickable bus commands.
+//! - Full **Web-App Hosting** for installed `surfaces/apps/*/index.html` 3D phone apps (including
+//!   **SYNDICATE OS** from Crime Syndicate) via `viper.phone.focus` arbitration, with `Home` or
+//!   `LB + RB` returning smoothly to the VIper Phone OS Homescreen.
+//! - On-phone **Settings & Live 3D Phone Diagnostics** + Launcher HTML configuration UI.
+
+#![cfg_attr(not(test), no_std)]
+#![cfg_attr(test, allow(dead_code))]
+
+extern crate alloc;
+
+mod config;
+mod discovery;
+mod trainer;
+
+use alloc::format;
+use alloc::rc::Rc;
+use alloc::string::{String, ToString};
+use alloc::vec;
+use alloc::vec::Vec;
+use core::cell::RefCell;
+
+use viper::menu::{Event, Menu, MenuHandler, Page, Row};
+use viper::phone::{
+    write_active_app_manifest, PhoneApp, PhoneAppInfo, PhoneSession, PhoneSource,
+    PHONE_FOCUS_EVENT,
+};
+use viper::{Args, Chord, Flow, Game, Key, Mod, Result};
+use viper_rt::pad::{self, PadButton};
+use viper_rt::surface::{self, PHONE_NATIVE_H, PHONE_NATIVE_W};
+
+use crate::config::{Config, Theme};
+use crate::discovery::{
+    discover_apps, serialize_os_state, AppKind, DiscoveredApp, OWN_APP_ID,
+};
+use crate::trainer::TrainerState;
+
+#[cfg(not(test))]
+viper::register!(register);
+
+const PHONE_OS_HTML: &str = include_str!("phone_os.html");
+const APP_TITLE: &str = "VIper Phone OS";
+const APP_DIR: &str = "surfaces/apps/viper_phone_os";
+
+/// Shared mutable runtime state for VIper Phone OS.
+struct OsState {
+    cfg: Config,
+    trainer: TrainerState,
+    apps: Vec<DiscoveredApp>,
+    last_toast: String,
+    last_scan_ms: u64,
+    /// When the player launched a hosted sibling web app (e.g. SYNDICATE OS), stores its title.
+    hosted_web_app: Option<String>,
+    /// Prevents rapid double-triggers of the controller `LB + RB` home chord.
+    lb_rb_latched: bool,
+}
+
+impl OsState {
+    fn new(cfg: Config) -> Self {
+        Self {
+            cfg,
+            trainer: TrainerState::default(),
+            apps: Vec::new(),
+            last_toast: String::new(),
+            last_scan_ms: 0,
+            hosted_web_app: None,
+            lb_rb_latched: false,
+        }
+    }
+
+    fn refresh_apps(&mut self, g: &Game<'_>) {
+        self.apps = discover_apps(g, &self.cfg);
+        self.last_scan_ms = viper_rt::sys::now_ms();
+    }
+
+    fn set_toast(&mut self, msg: impl Into<String>) {
+        self.last_toast = msg.into();
+    }
+}
+
+type SharedState = Rc<RefCell<OsState>>;
+
+// ── Lightweight JSON action parser (no_std, zero dependencies) ──────────────────────────
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PhoneOsAction {
+    Hello,
+    Refresh,
+    OpenMenu { module: String },
+    RunCmd { module: String, cmd: String },
+    LaunchWeb { id: String },
+    QtTpWaypoint,
+    QtHeal,
+    QtClearWanted,
+    QtToggleNeverWanted,
+    QtToggleGod,
+    QtToggleSuperRun,
+    QtToggleSuperJump,
+    QtRepairVehicle,
+    QtSpawnVehicle { id: String },
+    QtWeather { id: String },
+    QtTime { id: String },
+    SetTheme { id: String },
+    ToggleGrid,
+    ToggleQuickTrainer,
+    ToggleAutoHome,
+    StockPhone,
+    Unknown(String),
+}
+
+/// Extracts a string value for `"key":"value"` from a flat JSON object.
+pub fn json_str_field(json: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let idx = json.find(&needle)?;
+    let rest = &json[idx + needle.len()..];
+    let colon = rest.find(':')?;
+    let after = rest[colon + 1..].trim_start();
+    let mut chars = after.chars();
+    if chars.next()? != '"' {
+        return None;
+    }
+    let mut out = String::new();
+    let mut escaped = false;
+    for ch in chars {
+        if escaped {
+            match ch {
+                '"' => out.push('"'),
+                '\\' => out.push('\\'),
+                'n' => out.push('\n'),
+                't' => out.push('\t'),
+                other => out.push(other),
+            }
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            return Some(out);
+        } else {
+            out.push(ch);
+        }
+    }
+    None
+}
+
+impl PhoneOsAction {
+    pub fn parse(raw: &str) -> Self {
+        let Some(act) = json_str_field(raw, "action") else {
+            return PhoneOsAction::Unknown(String::new());
+        };
+        match act.as_str() {
+            "hello" => PhoneOsAction::Hello,
+            "refresh" => PhoneOsAction::Refresh,
+            "open_menu" => PhoneOsAction::OpenMenu {
+                module: json_str_field(raw, "module")
+                    .or_else(|| json_str_field(raw, "id"))
+                    .unwrap_or_default(),
+            },
+            "run_cmd" => PhoneOsAction::RunCmd {
+                module: json_str_field(raw, "module").unwrap_or_default(),
+                cmd: json_str_field(raw, "cmd").unwrap_or_default(),
+            },
+            "launch_web" => PhoneOsAction::LaunchWeb {
+                id: json_str_field(raw, "id").unwrap_or_default(),
+            },
+            "qt_tp_wp" => PhoneOsAction::QtTpWaypoint,
+            "qt_heal" => PhoneOsAction::QtHeal,
+            "qt_clear_wanted" => PhoneOsAction::QtClearWanted,
+            "qt_toggle_never_wanted" => PhoneOsAction::QtToggleNeverWanted,
+            "qt_toggle_god" => PhoneOsAction::QtToggleGod,
+            "qt_toggle_super_run" => PhoneOsAction::QtToggleSuperRun,
+            "qt_toggle_super_jump" => PhoneOsAction::QtToggleSuperJump,
+            "qt_repair_veh" => PhoneOsAction::QtRepairVehicle,
+            "qt_spawn_veh" => PhoneOsAction::QtSpawnVehicle {
+                id: json_str_field(raw, "id").unwrap_or_default(),
+            },
+            "qt_weather" => PhoneOsAction::QtWeather {
+                id: json_str_field(raw, "id").unwrap_or_default(),
+            },
+            "qt_time" => PhoneOsAction::QtTime {
+                id: json_str_field(raw, "id").unwrap_or_default(),
+            },
+            "set_theme" => PhoneOsAction::SetTheme {
+                id: json_str_field(raw, "id").unwrap_or_default(),
+            },
+            "toggle_grid" => PhoneOsAction::ToggleGrid,
+            "toggle_quick_trainer" => PhoneOsAction::ToggleQuickTrainer,
+            "toggle_auto_home" => PhoneOsAction::ToggleAutoHome,
+            "stock_phone" => PhoneOsAction::StockPhone,
+            other => PhoneOsAction::Unknown(other.to_string()),
+        }
+    }
+}
+
+// ── Focus & App Switching Helpers ───────────────────────────────────────────────────────
+
+fn reclaim_home(g: &Game<'_>, state: &SharedState, notify_user: bool) {
+    {
+        let mut st = state.borrow_mut();
+        st.hosted_web_app = None;
+        st.refresh_apps(g);
+        st.set_toast("VIper Phone OS Homescreen");
+    }
+    write_active_app_manifest(
+        OWN_APP_ID,
+        APP_TITLE,
+        APP_DIR,
+        "cef",
+        PHONE_NATIVE_W,
+        PHONE_NATIVE_H,
+    );
+    let _ = g.emit(PHONE_FOCUS_EVENT, Args::new().with(OWN_APP_ID));
+    if notify_user {
+        let _ = g.notify("VIper Phone OS: Returned to Homescreen");
+    }
+}
+
+fn launch_web_app(g: &Game<'_>, state: &SharedState, target_id: &str) -> String {
+    let app = {
+        let st = state.borrow();
+        st.apps
+            .iter()
+            .find(|a| a.kind == AppKind::WebApp && a.module == target_id)
+            .cloned()
+    };
+    let Some(app) = app else {
+        return format!("Web app '{target_id}' not found");
+    };
+
+    write_active_app_manifest(
+        &app.module,
+        &app.title,
+        &app.app_dir,
+        &app.producer,
+        PHONE_NATIVE_W,
+        PHONE_NATIVE_H,
+    );
+    let _ = g.emit(PHONE_FOCUS_EVENT, Args::new().with(app.module.as_str()));
+
+    state.borrow_mut().hosted_web_app = Some(app.title.clone());
+    let _ = g.notify(&format!(
+        "Phone OS: Launched {} (Home or LB+RB to return)",
+        app.title
+    ));
+    viper::log!(
+        "viper-phone-os: launched hosted web app '{}' ({}) -> {}",
+        app.title,
+        app.module,
+        app.app_dir
+    );
+    format!("Launched {}", app.title)
+}
+
+fn push_snapshot(g: &Game<'_>, phone: &mut PhoneSession, state: &SharedState, force_home: bool) {
+    let st = state.borrow();
+    let json = serialize_os_state(
+        g,
+        &st.cfg,
+        &st.trainer,
+        &st.apps,
+        phone.stats(),
+        &st.last_toast,
+        force_home,
+    );
+    phone.send_json(&json);
+}
+
+// ── 3D Phone App Implementation ─────────────────────────────────────────────────────────
+
+struct PhoneOsApp {
+    state: SharedState,
+}
+
+impl PhoneOsApp {
+    fn new(state: SharedState) -> Self {
+        Self { state }
+    }
+}
+
+impl PhoneApp for PhoneOsApp {
+    fn info(&self) -> PhoneAppInfo {
+        PhoneAppInfo::new(OWN_APP_ID, APP_TITLE)
+    }
+
+    fn source(&self) -> PhoneSource {
+        PhoneSource::InlineHtml(PHONE_OS_HTML)
+    }
+
+    fn on_open(&mut self, g: &Game<'_>, phone: &mut PhoneSession) -> Result<()> {
+        let force_home = {
+            let mut st = self.state.borrow_mut();
+            st.refresh_apps(g);
+            st.cfg.auto_open_home
+        };
+        push_snapshot(g, phone, &self.state, force_home);
+        Ok(())
+    }
+
+    fn on_message(&mut self, g: &Game<'_>, phone: &mut PhoneSession, msg: &str) -> Result<()> {
+        let action = PhoneOsAction::parse(msg);
+        let mut switched_away = false;
+
+        match action {
+            PhoneOsAction::Hello => {
+                self.state.borrow_mut().refresh_apps(g);
+            }
+            PhoneOsAction::Refresh => {
+                let mut st = self.state.borrow_mut();
+                st.refresh_apps(g);
+                let n = st.apps.len();
+                st.set_toast(format!("Synced {n} apps on VIper Bus"));
+            }
+            PhoneOsAction::OpenMenu { module } => {
+                let menu_action = {
+                    let st = self.state.borrow();
+                    st.apps
+                        .iter()
+                        .find(|a| a.module == module)
+                        .map(|a| a.menu_action.clone())
+                        .unwrap_or_else(|| "menu".to_string())
+                };
+                let ok = g.open_mod_menu(&module, &menu_action);
+                let msg = if ok {
+                    format!("Opened menu for {}", discovery::pretty_title(&module))
+                } else {
+                    format!("Could not open {} menu", module)
+                };
+                self.state.borrow_mut().set_toast(msg);
+            }
+            PhoneOsAction::RunCmd { module, cmd } => {
+                let toast = match g.call_export(&module, &cmd, &Args::new()) {
+                    Ok(res) => {
+                        if let Some(s) = res.str(0) {
+                            format!("{cmd}: {s}")
+                        } else if let Some(i) = res.int(0) {
+                            format!("{cmd}: {i}")
+                        } else {
+                            format!("Ran {module}.{cmd}")
+                        }
+                    }
+                    Err(e) => format!("{cmd}: {e}"),
+                };
+                self.state.borrow_mut().set_toast(toast);
+            }
+            PhoneOsAction::LaunchWeb { id } => {
+                let toast = launch_web_app(g, &self.state, &id);
+                self.state.borrow_mut().set_toast(toast);
+                switched_away = true;
+            }
+            PhoneOsAction::QtTpWaypoint => {
+                let toast = match self.state.borrow().trainer.teleport_waypoint(g) {
+                    Ok(m) => m,
+                    Err(e) => format!("Waypoint: {e}"),
+                };
+                self.state.borrow_mut().set_toast(toast);
+            }
+            PhoneOsAction::QtHeal => {
+                let toast = match self.state.borrow().trainer.heal_and_armor(g) {
+                    Ok(m) => m,
+                    Err(e) => format!("Heal: {e}"),
+                };
+                self.state.borrow_mut().set_toast(toast);
+            }
+            PhoneOsAction::QtClearWanted => {
+                let toast = match self.state.borrow().trainer.clear_wanted(g) {
+                    Ok(m) => m,
+                    Err(e) => format!("Wanted: {e}"),
+                };
+                self.state.borrow_mut().set_toast(toast);
+            }
+            PhoneOsAction::QtToggleNeverWanted => {
+                let toast = match self.state.borrow_mut().trainer.toggle_never_wanted(g) {
+                    Ok(m) => m,
+                    Err(e) => format!("Never Wanted: {e}"),
+                };
+                self.state.borrow_mut().set_toast(toast);
+            }
+            PhoneOsAction::QtToggleGod => {
+                let toast = match self.state.borrow_mut().trainer.toggle_god_mode(g) {
+                    Ok(m) => m,
+                    Err(e) => format!("God Mode: {e}"),
+                };
+                self.state.borrow_mut().set_toast(toast);
+            }
+            PhoneOsAction::QtToggleSuperRun => {
+                let toast = match self.state.borrow_mut().trainer.toggle_super_run(g) {
+                    Ok(m) => m,
+                    Err(e) => format!("Super Run: {e}"),
+                };
+                self.state.borrow_mut().set_toast(toast);
+            }
+            PhoneOsAction::QtToggleSuperJump => {
+                let toast = self.state.borrow_mut().trainer.toggle_super_jump();
+                self.state.borrow_mut().set_toast(toast);
+            }
+            PhoneOsAction::QtRepairVehicle => {
+                let toast = match self.state.borrow().trainer.repair_and_flip(g) {
+                    Ok(m) => m,
+                    Err(e) => format!("Vehicle: {e}"),
+                };
+                self.state.borrow_mut().set_toast(toast);
+            }
+            PhoneOsAction::QtSpawnVehicle { id } => {
+                let toast = match self.state.borrow().trainer.spawn_favorite(g, &id) {
+                    Ok(m) => m,
+                    Err(e) => format!("Spawn: {e}"),
+                };
+                self.state.borrow_mut().set_toast(toast);
+            }
+            PhoneOsAction::QtWeather { id } => {
+                let toast = match self.state.borrow_mut().trainer.set_weather_by_name(g, &id) {
+                    Ok(m) => m,
+                    Err(e) => format!("Weather: {e}"),
+                };
+                self.state.borrow_mut().set_toast(toast);
+            }
+            PhoneOsAction::QtTime { id } => {
+                let toast = match self.state.borrow().trainer.set_time_preset(g, &id) {
+                    Ok(m) => m,
+                    Err(e) => format!("Time: {e}"),
+                };
+                self.state.borrow_mut().set_toast(toast);
+            }
+            PhoneOsAction::SetTheme { id } => {
+                let mut st = self.state.borrow_mut();
+                st.cfg.theme = Theme::from_slug(&id);
+                st.cfg.save(g);
+                let label = st.cfg.theme.label();
+                st.set_toast(format!("Theme: {label}"));
+            }
+            PhoneOsAction::ToggleGrid => {
+                let mut st = self.state.borrow_mut();
+                st.cfg.grid_cols = if st.cfg.grid_cols == 4 { 3 } else { 4 };
+                st.cfg.save(g);
+                let cols = st.cfg.grid_cols;
+                st.set_toast(format!("Homescreen Grid: {cols} Columns"));
+            }
+            PhoneOsAction::ToggleQuickTrainer => {
+                let mut st = self.state.borrow_mut();
+                st.cfg.show_quick_trainer = !st.cfg.show_quick_trainer;
+                st.cfg.save(g);
+                st.refresh_apps(g);
+                let on = st.cfg.show_quick_trainer;
+                st.set_toast(if on {
+                    "Quick Trainer App: Shown"
+                } else {
+                    "Quick Trainer App: Hidden"
+                });
+            }
+            PhoneOsAction::ToggleAutoHome => {
+                let mut st = self.state.borrow_mut();
+                st.cfg.auto_open_home = !st.cfg.auto_open_home;
+                st.cfg.save(g);
+                let on = st.cfg.auto_open_home;
+                st.set_toast(if on {
+                    "Auto-Open Homescreen: ON"
+                } else {
+                    "Auto-Open Homescreen: OFF"
+                });
+            }
+            PhoneOsAction::StockPhone => {
+                phone.set_active(false);
+                switched_away = true;
+            }
+            PhoneOsAction::Unknown(other) => {
+                viper::log!("viper-phone-os: ignored unknown phone message '{other}'");
+            }
+        }
+
+        if !switched_away {
+            push_snapshot(g, phone, &self.state, false);
+        }
+        Ok(())
+    }
+
+    fn on_tick(&mut self, g: &Game<'_>, phone: &mut PhoneSession) -> Result<()> {
+        let now = viper_rt::sys::now_ms();
+        {
+            let mut st = self.state.borrow_mut();
+            if now.saturating_sub(st.last_scan_ms) >= 1500 {
+                st.refresh_apps(g);
+            }
+        }
+        push_snapshot(g, phone, &self.state, false);
+        Ok(())
+    }
+}
+
+// ── Fallback In-Game Mod Menu (Alt+P, rebindable) ───────────────────────────────────────
+
+struct PhoneOsMenu {
+    state: SharedState,
+}
+
+impl PhoneOsMenu {
+    fn new(state: SharedState) -> Self {
+        Self { state }
+    }
+
+    fn build_rows(&self) -> Vec<Row> {
+        let st = self.state.borrow();
+        let hosted_label = match &st.hosted_web_app {
+            Some(name) => format!("Return to Homescreen (Active: {name})"),
+            None => "Claim 3D Phone Homescreen Now".to_string(),
+        };
+        let mod_count = st.apps.iter().filter(|a| a.kind == AppKind::BusMod).count();
+        let web_count = st.apps.iter().filter(|a| a.kind == AppKind::WebApp).count();
+
+        vec![
+            Row::action(&hosted_label)
+                .description("Switch the 3D in-hand phone back to the VIper Phone OS Homescreen (also Home key or LB+RB)"),
+            Row::action(&format!("Wallpaper Theme: {}", st.cfg.theme.label()))
+                .description("Cycle Vice Neon / Leonida Sunset / Midnight Glass / Tactical"),
+            Row::toggle("4-Column App Grid", st.cfg.grid_cols == 4)
+                .description("Switch between 3-column and 4-column Homescreen App Grid"),
+            Row::toggle("Show Quick Trainer App", st.cfg.show_quick_trainer)
+                .description("Pin the built-in Quick Trainer app on the Homescreen"),
+            Row::toggle("Always Open on Homescreen", st.cfg.auto_open_home)
+                .description("Return to Homescreen when reopening the 3D phone"),
+            Row::action("Quick Trainer: Heal & Max Armor")
+                .description("Restore full health, body armor & current clip"),
+            Row::action("Quick Trainer: Clear Wanted Level")
+                .description("Clear police pursuit immediately"),
+            Row::action(&format!(
+                "Rescan Mods & Web Apps ({mod_count} mods, {web_count} web)"
+            ))
+            .description("Refresh VIper Bus mod list and surfaces/apps/ web apps"),
+        ]
+    }
+}
+
+impl MenuHandler for PhoneOsMenu {
+    fn open(&mut self, g: &Game<'_>) -> Result<Page> {
+        self.state.borrow_mut().refresh_apps(g);
+        Ok(Page::new(1, "VIper Phone OS", self.build_rows()))
+    }
+
+    fn event(&mut self, g: &Game<'_>, menu: &mut Menu, event: Event) -> Result<()> {
+        match event {
+            Event::Selected { row, .. } => match row {
+                0 => {
+                    reclaim_home(g, &self.state, true);
+                    if let Some(p) = menu.page_mut() {
+                        p.set_rows(self.build_rows());
+                    }
+                }
+                1 => {
+                    {
+                        let mut st = self.state.borrow_mut();
+                        st.cfg.theme = st.cfg.theme.next();
+                        st.cfg.save(g);
+                    }
+                    if let Some(p) = menu.page_mut() {
+                        p.set_rows(self.build_rows());
+                    }
+                }
+                5 => {
+                    let msg = self.state.borrow().trainer.heal_and_armor(g)?;
+                    let _ = g.notify(&msg);
+                }
+                6 => {
+                    let msg = self.state.borrow().trainer.clear_wanted(g)?;
+                    let _ = g.notify(&msg);
+                }
+                7 => {
+                    self.state.borrow_mut().refresh_apps(g);
+                    let n = self.state.borrow().apps.len();
+                    let _ = g.notify(&format!("VIper Phone OS: Found {n} apps"));
+                    if let Some(p) = menu.page_mut() {
+                        p.set_rows(self.build_rows());
+                    }
+                }
+                _ => {}
+            },
+            Event::Toggled { row, on, .. } => {
+                let mut st = self.state.borrow_mut();
+                match row {
+                    2 => {
+                        st.cfg.grid_cols = if on { 4 } else { 3 };
+                        st.cfg.save(g);
+                    }
+                    3 => {
+                        st.cfg.show_quick_trainer = on;
+                        st.cfg.save(g);
+                        st.refresh_apps(g);
+                    }
+                    4 => {
+                        st.cfg.auto_open_home = on;
+                        st.cfg.save(g);
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+// ── Mod Registration ────────────────────────────────────────────────────────────────────
+
+fn register(m: &mut Mod) {
+    let cfg = Config::from_mod(m);
+    let state: SharedState = Rc::new(RefCell::new(OsState::new(cfg)));
+
+    // Primary 3D Phone OS app
+    m.phone_app(PhoneOsApp::new(Rc::clone(&state)));
+
+    // Fallback in-game menu (Alt+P, rebindable)
+    m.menu(Chord::new(Key::P).alt(), PhoneOsMenu::new(Rc::clone(&state)));
+
+    // Dedicated "Home" hotkey to return from any hosted web app (e.g. SYNDICATE OS) to Homescreen
+    let st_home = Rc::clone(&state);
+    m.action("phone_os_home", Key::Home, move |g| {
+        reclaim_home(g, &st_home, true);
+        Ok(())
+    });
+
+    // Startup: claim default 3D phone focus, log initial discovery & start maintenance timers
+    let st_start = Rc::clone(&state);
+    m.on_start(move |g| {
+        {
+            let mut st = st_start.borrow_mut();
+            st.refresh_apps(g);
+            let total = st.apps.len();
+            let mods_n = st.apps.iter().filter(|a| a.kind == AppKind::BusMod).count();
+            let web_n = st.apps.iter().filter(|a| a.kind == AppKind::WebApp).count();
+            let titles: Vec<String> = st.apps.iter().map(|a| a.title.clone()).collect();
+            viper::log!(
+                "viper-phone-os v0.1.0 started: {total} apps ({mods_n} bus mods, {web_n} web apps) [{}]",
+                titles.join(", ")
+            );
+            if st.cfg.claim_phone_on_start {
+                let _ = g.emit(PHONE_FOCUS_EVENT, Args::new().with(OWN_APP_ID));
+            }
+        }
+
+        // Fast 50 ms tick: Super Jump trigger + controller LB+RB return-to-Homescreen when hosting a web app.
+        let st_fast = Rc::clone(&st_start);
+        g.every(50, move |g| {
+            let (super_jump, hosting) = {
+                let st = st_fast.borrow();
+                (st.trainer.super_jump, st.hosted_web_app.is_some())
+            };
+            if super_jump {
+                st_fast.borrow().trainer.tick_super_jump(g);
+            }
+            if hosting {
+                let now = viper_rt::sys::now_ms();
+                let pad_state = pad::read_game_pad(now);
+                let chord = pad_state.is_down(PadButton::Lb) && pad_state.is_down(PadButton::Rb);
+                let mut trigger = false;
+                {
+                    let mut st = st_fast.borrow_mut();
+                    if chord && !st.lb_rb_latched && surface::is_phone_rendering(now) {
+                        st.lb_rb_latched = true;
+                        trigger = true;
+                    } else if !chord {
+                        st.lb_rb_latched = false;
+                    }
+                }
+                if trigger {
+                    reclaim_home(g, &st_fast, true);
+                }
+            }
+            Ok(Flow::Continue)
+        });
+
+        // 1000 ms maintenance tick: keeps Quick Trainer perks alive across respawn/model swaps.
+        let st_maint = Rc::clone(&st_start);
+        g.every(1000, move |g| {
+            st_maint.borrow().trainer.maintain(g);
+            Ok(Flow::Continue)
+        });
+
+        Ok(())
+    });
+
+    // Cleanly revert trainer perks on unload.
+    let st_unload = Rc::clone(&state);
+    m.on_unload(move |g| {
+        st_unload.borrow_mut().trainer.revert_all(g);
+        Ok(())
+    });
+
+    // ── VIper Bus Commands & Exports ────────────────────────────────────────────────────
+
+    let st_ex_home = Rc::clone(&state);
+    m.command("os_home", "Switch 3D phone back to VIper Phone OS Homescreen", move |g, _| {
+        reclaim_home(g, &st_ex_home, false);
+        Ok(Args::new().with("Homescreen active"))
+    });
+
+    let st_ex_apps = Rc::clone(&state);
+    m.command("os_apps", "List all discovered Phone OS apps & VIper Bus mods", move |g, _| {
+        let mut st = st_ex_apps.borrow_mut();
+        st.refresh_apps(g);
+        let list: Vec<String> = st
+            .apps
+            .iter()
+            .map(|a| format!("{}({})", a.title, a.badge))
+            .collect();
+        Ok(Args::new().with(list.join(", ").as_str()))
+    });
+
+    let st_ex_heal = Rc::clone(&state);
+    m.command("os_quick_heal", "Quick Trainer: restore health, armor & clip", move |g, _| {
+        let msg = st_ex_heal.borrow().trainer.heal_and_armor(g)?;
+        Ok(Args::new().with(msg.as_str()))
+    });
+
+    let st_ex_wanted = Rc::clone(&state);
+    m.command("os_clear_wanted", "Quick Trainer: clear wanted level", move |g, _| {
+        let msg = st_ex_wanted.borrow().trainer.clear_wanted(g)?;
+        Ok(Args::new().with(msg.as_str()))
+    });
+
+    let st_ex_time = Rc::clone(&state);
+    m.command("os_time", "morning|noon|sunset|midnight: set time via Quick Trainer", move |g, args| {
+        let preset = args.str(0).unwrap_or("noon");
+        let msg = st_ex_time.borrow().trainer.set_time_preset(g, preset)?;
+        Ok(Args::new().with(msg.as_str()))
+    });
+
+    let st_ex_diag = Rc::clone(&state);
+    m.export("os_diag", "Return live Phone OS & surface diagnostic summary", move |g, _| {
+        let mut st = st_ex_diag.borrow_mut();
+        st.refresh_apps(g);
+        let s = surface::stats();
+        let summary = format!(
+            "apps={} hooks={} shm={} producer={} frames={} blits={}",
+            st.apps.len(),
+            s.hooks_installed,
+            s.shm_ready,
+            surface::producer_alive(),
+            s.frames_uploaded,
+            s.phone_blits
+        );
+        Ok(Args::new().with(summary.as_str()))
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_field_extractor_parses_strings_and_escapes() {
+        let raw = r#"{"action":"run_cmd","module":"viper-trainer","cmd":"heal_me","note":"a\"b"}"#;
+        assert_eq!(json_str_field(raw, "action").as_deref(), Some("run_cmd"));
+        assert_eq!(json_str_field(raw, "module").as_deref(), Some("viper-trainer"));
+        assert_eq!(json_str_field(raw, "cmd").as_deref(), Some("heal_me"));
+        assert_eq!(json_str_field(raw, "note").as_deref(), Some("a\"b"));
+        assert_eq!(json_str_field(raw, "missing"), None);
+    }
+
+    #[test]
+    fn phone_os_action_parses_all_core_commands() {
+        assert_eq!(PhoneOsAction::parse(r#"{"action":"hello"}"#), PhoneOsAction::Hello);
+        assert_eq!(PhoneOsAction::parse(r#"{"action":"refresh"}"#), PhoneOsAction::Refresh);
+        assert_eq!(
+            PhoneOsAction::parse(r#"{"action":"open_menu","module":"viper-bundle"}"#),
+            PhoneOsAction::OpenMenu { module: "viper-bundle".to_string() }
+        );
+        assert_eq!(
+            PhoneOsAction::parse(r#"{"action":"run_cmd","module":"mod-a","cmd":"ping"}"#),
+            PhoneOsAction::RunCmd { module: "mod-a".to_string(), cmd: "ping".to_string() }
+        );
+        assert_eq!(
+            PhoneOsAction::parse(r#"{"action":"launch_web","id":"crime_syndicate"}"#),
+            PhoneOsAction::LaunchWeb { id: "crime_syndicate".to_string() }
+        );
+        assert_eq!(PhoneOsAction::parse(r#"{"action":"qt_tp_wp"}"#), PhoneOsAction::QtTpWaypoint);
+        assert_eq!(PhoneOsAction::parse(r#"{"action":"qt_heal"}"#), PhoneOsAction::QtHeal);
+        assert_eq!(PhoneOsAction::parse(r#"{"action":"qt_clear_wanted"}"#), PhoneOsAction::QtClearWanted);
+        assert_eq!(PhoneOsAction::parse(r#"{"action":"qt_toggle_never_wanted"}"#), PhoneOsAction::QtToggleNeverWanted);
+        assert_eq!(PhoneOsAction::parse(r#"{"action":"qt_toggle_god"}"#), PhoneOsAction::QtToggleGod);
+        assert_eq!(PhoneOsAction::parse(r#"{"action":"qt_toggle_super_run"}"#), PhoneOsAction::QtToggleSuperRun);
+        assert_eq!(PhoneOsAction::parse(r#"{"action":"qt_toggle_super_jump"}"#), PhoneOsAction::QtToggleSuperJump);
+        assert_eq!(PhoneOsAction::parse(r#"{"action":"qt_repair_veh"}"#), PhoneOsAction::QtRepairVehicle);
+        assert_eq!(
+            PhoneOsAction::parse(r#"{"action":"qt_spawn_veh","id":"italirsx"}"#),
+            PhoneOsAction::QtSpawnVehicle { id: "italirsx".to_string() }
+        );
+        assert_eq!(
+            PhoneOsAction::parse(r#"{"action":"qt_weather","id":"RAIN"}"#),
+            PhoneOsAction::QtWeather { id: "RAIN".to_string() }
+        );
+        assert_eq!(
+            PhoneOsAction::parse(r#"{"action":"qt_time","id":"sunset"}"#),
+            PhoneOsAction::QtTime { id: "sunset".to_string() }
+        );
+        assert_eq!(
+            PhoneOsAction::parse(r#"{"action":"set_theme","id":"tactical"}"#),
+            PhoneOsAction::SetTheme { id: "tactical".to_string() }
+        );
+        assert_eq!(PhoneOsAction::parse(r#"{"action":"toggle_grid"}"#), PhoneOsAction::ToggleGrid);
+        assert_eq!(PhoneOsAction::parse(r#"{"action":"toggle_quick_trainer"}"#), PhoneOsAction::ToggleQuickTrainer);
+        assert_eq!(PhoneOsAction::parse(r#"{"action":"toggle_auto_home"}"#), PhoneOsAction::ToggleAutoHome);
+        assert_eq!(PhoneOsAction::parse(r#"{"action":"stock_phone"}"#), PhoneOsAction::StockPhone);
+    }
+
+    #[test]
+    fn phone_os_html_is_embedded_and_wires_bridge() {
+        assert!(PHONE_OS_HTML.contains("viper-nav"));
+        assert!(PHONE_OS_HTML.contains("window.viper.onmessage"));
+        assert!(PHONE_OS_HTML.contains("window.viper.send"));
+        assert!(PHONE_OS_HTML.contains("VIper Phone OS"));
+        assert!(PHONE_OS_HTML.contains("leonida_sunset"));
+        assert!(PHONE_OS_HTML.contains("midnight_glass"));
+        assert!(PHONE_OS_HTML.contains("tactical"));
+    }
+}

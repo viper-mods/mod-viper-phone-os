@@ -1,0 +1,8 @@
+# What the VIper marketplace needs to know about this mod. The version is the one in Cargo.toml.
+id = "viper-phone-os"
+dll = "viper_phone_os.dll"
+ui = "viper_phone_os.ui.html"
+name = "VIper Phone OS"
+description = "Interactive 3D in-hand Phone OS homescreen for GTA VI. Adds an iOS/GTA-style App Grid directly on Jason & Lucia's 3D phone with a built-in Quick Trainer app (teleport to waypoint, heal/armor, wanted/godmode, vehicle repair/spawn, weather, time, super run), dynamic Mod Hub auto-discovering all installed VIper mods & menus via the VIper bus, full hosted web-app launching for SYNDICATE OS and other phone web apps, 4 selectable wallpaper themes, and snappy 30 Hz D-pad navigation. Press Tab / Y on phone to toggle Stock UI, Home / L1+R1 to return to Homescreen, or Alt+P for OS settings."
+license = "GPL-3.0-or-later"
+abi = 2
