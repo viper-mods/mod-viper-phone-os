@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.3
+
+- **Fixed Stale CEF Cache on Mod Updates (`viper` `3e1e509`)**: `active_phone.toml` now embeds an automatic content hash of the inline Phone OS HTML (`# content_hash = ...`) plus a live `ui_ver` reload handshake, guaranteeing CEF immediately loads the updated Phone OS UI after every update instead of keeping the previous version cached across launches!
+- **Real `B` / `Circle` Subpage Back Navigation**: pressing `B` / `Circle` / `Backspace` inside Quick Trainer, Mod Hub cards, or Settings now returns smoothly to the Phone OS Homescreen instead of closing the entire 3D phone (pressing `B` / `Circle` on the Homescreen puts the phone away cleanly).
+- **Direct Row-0 Focus & Clean Tab Switching**: removed header/tab focus stops so opening Quick Trainer, any Mod card, or Settings immediately highlights the first action (`Open <Mod> in Phone` is now 1 tap away), while `D-Pad Left / Right` switches Quick Trainer tabs cleanly and never triggers Select, Back, or vertical scroll.
+- **Distinct Mod Tile Names**: `DualSense Options` (`DualSense`) and `DualSense Edge & Touchpad Mapper` (`Edge Mapper`) now get distinct icons and names, with automatic duplicate-title disambiguation for any future mods.
+- **Compact Nav & Mirror Diagnostics**: logs the first 30 nav inputs (with pad source breakdown) and every mirror capture/close lifecycle event to `mods/viper-phone-os.log`.
+
 ## v0.1.2
 
 - **Universal In-Phone Mod Menu UI (`Mod Menus Inside Phone`, ON by default)**: opening any VIper mod's menu from the Phone OS Mod Hub now renders that mod's full live menu directly on Jason & Lucia's 3D phone screen (title, breadcrumb path, counter, search bar, toggles, submenus, value controls, keybinds, and descriptions) while hiding the classic floating Scaleform overlay! Works automatically with **every** already-compiled VIper mod.

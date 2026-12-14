@@ -214,6 +214,7 @@ pub fn close_json(module: &str, reason: &str) -> String {
 struct SessionMeta {
     module: String,
     mod_title: String,
+    last_title: String,
     last_json: Option<String>,
 }
 
@@ -255,6 +256,7 @@ pub fn begin_session(module: &str, mod_title: &str, now_ms: u64) {
         *guard = Some(SessionMeta {
             module: module.to_string(),
             mod_title: mod_title.to_string(),
+            last_title: String::new(),
             last_json: None,
         });
     }
@@ -262,6 +264,9 @@ pub fn begin_session(module: &str, mod_title: &str, now_ms: u64) {
     ARMED_AT_MS.store(now_ms.max(1), Ordering::Release);
     BUS_CLEAR_SINCE_MS.store(0, Ordering::Release);
     MIRROR_STATE.store(MirrorState::Armed as u8, Ordering::Release);
+    if viper_rt::link::is_linked() {
+        viper::log!("viper-phone-os: mirror armed for '{mod_title}' ({module})");
+    }
 }
 
 /// Cancels or closes any active mirror session and notifies `phone_os.html`.
@@ -275,10 +280,14 @@ pub fn end_session(reason: &str) {
         let m = guard.as_ref().map(|s| s.module.clone()).unwrap_or_default();
         if let Some(s) = guard.as_mut() {
             s.last_json = None;
+            s.last_title.clear();
         }
         m
     };
     if prev != MirrorState::Idle {
+        if viper_rt::link::is_linked() {
+            viper::log!("viper-phone-os: mirror closed ({reason}, module='{module}')");
+        }
         let msg = close_json(&module, reason);
         let _ = viper_rt::surface::send_message(msg.as_bytes());
     }
@@ -463,15 +472,31 @@ mod win_hook {
                         hints,
                         rows: parse_encoded_rows(&rows_raw),
                     };
+                    let row_count = menu.rows.len();
+                    let hl = menu.highlighted;
+                    let page_title = menu.title.clone();
                     let json = menu.to_json();
 
-                    if let Some(meta) = SESSION.lock().as_mut() {
-                        meta.last_json = Some(json.clone());
-                    }
+                    let title_changed = {
+                        let mut guard = SESSION.lock();
+                        if let Some(meta) = guard.as_mut() {
+                            meta.last_json = Some(json.clone());
+                            let changed = meta.last_title != page_title;
+                            meta.last_title = page_title.clone();
+                            changed
+                        } else {
+                            true
+                        }
+                    };
                     MIRROR_ROOT.store(root, Ordering::Release);
                     BUS_CLEAR_SINCE_MS.store(0, Ordering::Release);
                     MIRROR_STATE.store(MirrorState::Active as u8, Ordering::Release);
-                    CAPTURE_COUNT.fetch_add(1, Ordering::Relaxed);
+                    let seq = CAPTURE_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+                    if (st == MirrorState::Armed || title_changed) && seq <= 40 {
+                        viper::log!(
+                            "viper-phone-os: mirror captured #{seq} \"{page_title}\" ({row_count} rows, hl={hl})"
+                        );
+                    }
 
                     let _ = viper_rt::surface::send_message(json.as_bytes());
                     // Keep the underlying classic Scaleform overlay completely hidden!

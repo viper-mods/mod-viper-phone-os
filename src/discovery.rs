@@ -125,6 +125,9 @@ pub fn brand_for(key: &str) -> AppBrand {
     if k.contains("safehouse") {
         return AppBrand { title: Some("Safehouses"), glyph: "H", color_a: "#eab308", color_b: "#f97316" };
     }
+    if k.contains("dualsense-edge") || k.contains("dualsense_edge") || k.contains("edge-mapper") || k.contains("edge_mapper") {
+        return AppBrand { title: Some("Edge Mapper"), glyph: "E", color_a: "#6366f1", color_b: "#ec4899" };
+    }
     if k.contains("dualsense") {
         return AppBrand { title: Some("DualSense"), glyph: "D", color_a: "#3b82f6", color_b: "#8b5cf6" };
     }
@@ -418,6 +421,20 @@ pub fn scan_installed_web_apps(extra_candidates: &[String]) -> Vec<DiscoveredApp
     out
 }
 
+/// If two or more discovered bus mods ended up with the same brand title, replaces their titles
+/// with `pretty_title(&app.module)` so every icon on the Homescreen is uniquely labeled.
+pub fn disambiguate_titles(list: &mut [DiscoveredApp]) {
+    let dup_indices: Vec<usize> = (0..list.len())
+        .filter(|&i| list.iter().enumerate().any(|(j, other)| i != j && other.title == list[i].title))
+        .collect();
+    for i in dup_indices {
+        let distinct = pretty_title(&list[i].module);
+        if !distinct.is_empty() {
+            list[i].title = distinct;
+        }
+    }
+}
+
 /// Builds the complete ordered list of Homescreen apps:
 /// 1. Built-in `Quick Trainer` (when enabled)
 /// 2. Installed Web Phone Apps (e.g. `SYNDICATE OS`)
@@ -550,6 +567,9 @@ pub fn discover_apps(g: &Game<'_>, cfg: &Config) -> Vec<DiscoveredApp> {
             });
         }
     }
+
+    // Disambiguate any remaining duplicate titles across distinct bus mods using their readable module name.
+    disambiguate_titles(&mut bus_mods);
 
     // Put Pro Trainer / Trainer first among discovered mods, then alphabetical.
     bus_mods.sort_by(|a, b| {
@@ -738,6 +758,12 @@ mod tests {
         assert_eq!(custom.title, None);
         assert!(custom.color_a.starts_with('#'));
         assert!(custom.color_b.starts_with('#'));
+
+        let ds_opts = brand_for("viper-dualsense-options");
+        let ds_edge = brand_for("dualsense-edge-mapper");
+        assert_eq!(ds_opts.title, Some("DualSense"));
+        assert_eq!(ds_edge.title, Some("Edge Mapper"));
+        assert_ne!(ds_opts.title, ds_edge.title);
     }
 
     #[test]

@@ -50,6 +50,7 @@ use crate::trainer::TrainerState;
 viper::register!(register);
 
 const PHONE_OS_HTML: &str = include_str!("phone_os.html");
+const UI_VERSION: &str = "0.1.3";
 const APP_TITLE: &str = "VIper Phone OS";
 const APP_DIR: &str = "surfaces/apps/viper_phone_os";
 
@@ -64,6 +65,8 @@ struct OsState {
     hosted_web_app: Option<String>,
     /// Prevents rapid double-triggers of the controller `LB + RB` home chord.
     lb_rb_latched: bool,
+    /// Rate-limited message trace counter for `viper-phone-os.log`.
+    msg_log_count: u8,
 }
 
 impl OsState {
@@ -76,6 +79,7 @@ impl OsState {
             last_scan_ms: 0,
             hosted_web_app: None,
             lb_rb_latched: false,
+            msg_log_count: 0,
         }
     }
 
@@ -95,7 +99,8 @@ type SharedState = Rc<RefCell<OsState>>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PhoneOsAction {
-    Hello,
+    Hello { ui_ver: String },
+    ViewChanged { view: String },
     Refresh,
     OpenMenu { module: String },
     OpenClassicMenu { module: String },
@@ -162,7 +167,12 @@ impl PhoneOsAction {
             return PhoneOsAction::Unknown(String::new());
         };
         match act.as_str() {
-            "hello" => PhoneOsAction::Hello,
+            "hello" => PhoneOsAction::Hello {
+                ui_ver: json_str_field(raw, "ui_ver").unwrap_or_default(),
+            },
+            "view" => PhoneOsAction::ViewChanged {
+                view: json_str_field(raw, "view").unwrap_or_default(),
+            },
             "refresh" => PhoneOsAction::Refresh,
             "open_menu" => PhoneOsAction::OpenMenu {
                 module: json_str_field(raw, "module")
@@ -377,20 +387,44 @@ impl PhoneApp for PhoneOsApp {
             st.refresh_apps(g);
             st.cfg.auto_open_home
         };
+        if force_home {
+            phone.set_capture_back(false);
+        }
         push_snapshot(g, phone, &self.state, force_home);
         Ok(())
     }
 
     fn on_message(&mut self, g: &Game<'_>, phone: &mut PhoneSession, msg: &str) -> Result<()> {
         let action = PhoneOsAction::parse(msg);
+        {
+            let mut st = self.state.borrow_mut();
+            if st.msg_log_count < 30 {
+                st.msg_log_count += 1;
+                let idx = st.msg_log_count;
+                viper::log!("viper-phone-os: msg[{idx}] {:?}", action);
+            }
+        }
         let mut switched_away = false;
 
         match action {
-            PhoneOsAction::Hello => {
+            PhoneOsAction::Hello { ui_ver } => {
                 self.state.borrow_mut().refresh_apps(g);
+                if ui_ver != UI_VERSION {
+                    viper::log!(
+                        "viper-phone-os: stale phone UI detected (got '{ui_ver}', expected '{UI_VERSION}') -> requesting reload"
+                    );
+                    phone.send_json("{\"type\":\"reload\"}");
+                }
                 if let Some(mjson) = mirror::last_snapshot_json() {
                     phone.send_json(&mjson);
                 }
+            }
+            PhoneOsAction::ViewChanged { view } => {
+                // Inside subpages (quick_trainer / mod / settings), capture B/Circle as nav::BACK
+                // so it returns to Homescreen instead of putting the 3D phone away!
+                let capture = matches!(view.as_str(), "quick_trainer" | "mod" | "settings");
+                phone.set_capture_back(capture);
+                return Ok(());
             }
             PhoneOsAction::Refresh => {
                 let mut st = self.state.borrow_mut();
@@ -789,7 +823,7 @@ fn register(m: &mut Mod) {
             let web_n = st.apps.iter().filter(|a| a.kind == AppKind::WebApp).count();
             let titles: Vec<String> = st.apps.iter().map(|a| a.title.clone()).collect();
             viper::log!(
-                "viper-phone-os v0.1.2 started: {total} apps ({mods_n} bus mods, {web_n} web apps, mirror_hook={mirror_ok}) [{}]",
+                "viper-phone-os v{UI_VERSION} started: {total} apps ({mods_n} bus mods, {web_n} web apps, mirror_hook={mirror_ok}) [{}]",
                 titles.join(", ")
             );
             if st.cfg.claim_phone_on_start {
@@ -893,6 +927,38 @@ fn register(m: &mut Mod) {
         Ok(Args::new().with(msg.as_str()))
     });
 
+    let st_ex_open = Rc::clone(&state);
+    m.command("os_open_mod", "<module>: open a VIper mod menu directly inside the 3D Phone OS", move |g, args| {
+        let target = args.str(0).unwrap_or("");
+        let (module, menu_action, mod_title, use_mirror) = {
+            let mut st = st_ex_open.borrow_mut();
+            st.refresh_apps(g);
+            let app = if target.is_empty() {
+                st.apps.iter().find(|a| a.kind == AppKind::BusMod && !a.menu_action.is_empty())
+            } else {
+                st.apps.iter().find(|a| a.module == target || a.title.eq_ignore_ascii_case(target))
+            };
+            let Some(app) = app else {
+                return Ok(Args::new().with("mod menu not found"));
+            };
+            (
+                app.module.clone(),
+                if app.menu_action.is_empty() { "menu".to_string() } else { app.menu_action.clone() },
+                app.title.clone(),
+                st.cfg.mirror_menus_in_phone && mirror::is_hook_installed(),
+            )
+        };
+        if use_mirror {
+            mirror::begin_session(&module, &mod_title, viper_rt::sys::now_ms());
+        }
+        let ok = g.open_mod_menu(&module, &menu_action);
+        if !ok && use_mirror {
+            mirror::end_session("open_failed");
+        }
+        let msg = format!("open {module} ok={ok} mirror={use_mirror}");
+        Ok(Args::new().with(msg.as_str()))
+    });
+
     let st_ex_diag = Rc::clone(&state);
     m.export("os_diag", "Return live Phone OS & surface diagnostic summary", move |g, _| {
         let mut st = st_ex_diag.borrow_mut();
@@ -929,7 +995,14 @@ mod tests {
 
     #[test]
     fn phone_os_action_parses_all_core_commands() {
-        assert_eq!(PhoneOsAction::parse(r#"{"action":"hello"}"#), PhoneOsAction::Hello);
+        assert_eq!(
+            PhoneOsAction::parse(r#"{"action":"hello","ui_ver":"0.1.3"}"#),
+            PhoneOsAction::Hello { ui_ver: "0.1.3".to_string() }
+        );
+        assert_eq!(
+            PhoneOsAction::parse(r#"{"action":"view","view":"quick_trainer"}"#),
+            PhoneOsAction::ViewChanged { view: "quick_trainer".to_string() }
+        );
         assert_eq!(PhoneOsAction::parse(r#"{"action":"refresh"}"#), PhoneOsAction::Refresh);
         assert_eq!(
             PhoneOsAction::parse(r#"{"action":"open_menu","module":"viper-bundle"}"#),
