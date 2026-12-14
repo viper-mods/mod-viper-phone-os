@@ -248,6 +248,17 @@
     </div>
 
     <div class="card">
+      <div class="section-title">Optional Companion Bridge (ViceNET &amp; Local Apps)</div>
+      <div class="field">
+        <label for="vicenet_url">ViceNET Bridge URL (leave blank to disable; loopback <code>127.0.0.1</code> / <code>localhost</code> only)</label>
+        <input type="text" id="vicenet_url" value="" placeholder="http://127.0.0.1:8080/phone-3d" />
+      </div>
+      <div class="status" style="margin-top:7px;">
+        Any local companion app can also drop a <code>surfaces/apps/&lt;id&gt;/app.toml</code> with <code>url = "http://127.0.0.1:..."</code> to appear on the Homescreen automatically.
+      </div>
+    </div>
+
+    <div class="card">
       <div class="section-title">Hotkeys</div>
       <div class="grid">
         <div class="field">
@@ -325,8 +336,9 @@
   function updatePreview() {
     const t = THEMES.find((x) => x.id === activeTheme) || THEMES[0];
     const qt = $("show_quick_trainer").checked ? "Quick Trainer ON" : "Quick Trainer OFF";
+    const vn = $("vicenet_url").value.trim() ? " · ViceNET ON" : "";
     const menu = $("key_menu").value.trim() || "Alt+P";
-    $("previewText").textContent = `${t.name} · ${gridCols}-col grid · ${qt} · ${menu}`;
+    $("previewText").textContent = `${t.name} · ${gridCols}-col grid · ${qt}${vn} · ${menu}`;
   }
 
   function boolOr(v, fb) { return v !== undefined ? Boolean(v) : fb; }
@@ -339,6 +351,7 @@
     $("show_quick_trainer").checked = boolOr(mod.show_quick_trainer, true);
     $("auto_open_home").checked = boolOr(mod.auto_open_home, true);
     $("claim_phone_on_start").checked = boolOr(mod.claim_phone_on_start, true);
+    $("vicenet_url").value = typeof mod.vicenet_url === "string" ? mod.vicenet_url : "";
     $("key_menu").value = keys.menu || "Alt+P";
     $("key_home").value = keys.phone_os_home || "Home";
     syncThemeChips();
@@ -358,6 +371,7 @@
         show_quick_trainer: $("show_quick_trainer").checked,
         auto_open_home: $("auto_open_home").checked,
         claim_phone_on_start: $("claim_phone_on_start").checked,
+        vicenet_url: ($("vicenet_url").value || "").trim(),
       },
     };
   }
@@ -365,7 +379,7 @@
   ["show_quick_trainer", "auto_open_home", "claim_phone_on_start"].forEach((id) => {
     $(id).addEventListener("change", updatePreview);
   });
-  ["key_menu", "key_home"].forEach((id) => $(id).addEventListener("input", updatePreview));
+  ["key_menu", "key_home", "vicenet_url"].forEach((id) => $(id).addEventListener("input", updatePreview));
 
   $("saveBtn").addEventListener("click", () => {
     if (window.viperMod && window.viperMod.saveParsed) {
@@ -389,6 +403,7 @@
         show_quick_trainer: true,
         auto_open_home: true,
         claim_phone_on_start: true,
+        vicenet_url: "",
       },
     });
   });

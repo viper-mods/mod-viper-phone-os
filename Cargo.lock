@@ -23,7 +23,7 @@ source = "git+https://github.com/viper-community/viper?rev=6d537714ba34f79ee2bb3
 
 [[package]]
 name = "viper-phone-os"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "viper",
  "viper-rt",

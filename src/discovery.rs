@@ -57,16 +57,18 @@ pub struct DiscoveredApp {
     pub id: String,
     pub title: String,
     pub glyph: String,
-    pub color_a: &'static str,
-    pub color_b: &'static str,
+    pub color_a: String,
+    pub color_b: String,
     pub badge: &'static str,
     pub kind: AppKind,
-    /// For `BusMod`: bus module package name.
+    /// For `BusMod`: bus module package name; for `WebApp`: folder/app slug.
     pub module: String,
     /// For `BusMod`: registered menu action name (empty if no menu).
     pub menu_action: String,
-    /// For `WebApp`: relative `app_dir` (`surfaces/apps/<id>`) and `producer` (`cef`).
+    /// For local `WebApp`: relative `app_dir` (`surfaces/apps/<id>`).
     pub app_dir: String,
+    /// For external companion `WebApp`: strict loopback URL (`http://127.0.0.1:...` / `http://localhost:...`).
+    pub url: String,
     pub producer: String,
     /// Clickable bus exports/commands for this mod.
     pub commands: Vec<ModCommand>,
@@ -86,6 +88,9 @@ pub fn brand_for(key: &str) -> AppBrand {
     let k = key.to_ascii_lowercase();
     if k.contains("crime_syndicate") || k.contains("crime-syndicate") || k.contains("syndicate") {
         return AppBrand { title: Some("SYNDICATE OS"), glyph: "S", color_a: "#ff2e63", color_b: "#ff7a00" };
+    }
+    if k.contains("vicenet") || k.contains("vice_net") || k.contains("vice-net") {
+        return AppBrand { title: Some("ViceNET"), glyph: "V", color_a: "#ec4899", color_b: "#06b6d4" };
     }
     if k.contains("trainer") || k.contains("default-mod") || k.contains("default_mod") || k.contains("viper-bundle") || k.contains("viper_bundle") {
         return AppBrand { title: Some("Pro Trainer"), glyph: "V", color_a: "#7c3aed", color_b: "#06b6d4" };
@@ -196,11 +201,173 @@ pub fn parse_toml_str(toml: &str, key: &str) -> Option<String> {
     None
 }
 
+/// Validates that `raw` is a safe local loopback HTTP(S) URL (`127.0.0.1`, `localhost`, or `[::1]`).
+///
+/// Rejects remote hosts, `@` userinfo tricks (`http://127.0.0.1@evil.com`), non-HTTP schemes,
+/// control characters, quotes, backslashes, whitespace, and invalid port numbers.
+pub fn validate_loopback_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 512 {
+        return None;
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || c == '"' || c == '\'' || c == '\\')
+    {
+        return None;
+    }
+
+    let lower = trimmed.to_ascii_lowercase();
+    let rest = if lower.starts_with("http://") {
+        &trimmed[7..]
+    } else if lower.starts_with("https://") {
+        &trimmed[8..]
+    } else {
+        return None;
+    };
+
+    let auth_end = rest
+        .find(|c| matches!(c, '/' | '?' | '#'))
+        .unwrap_or(rest.len());
+    let authority = &rest[..auth_end];
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+
+    let (host, port_opt) = if let Some(after_bracket) = authority.strip_prefix('[') {
+        let close = after_bracket.find(']')?;
+        let host = &after_bracket[..close];
+        let rem = &after_bracket[close + 1..];
+        let port = if rem.is_empty() {
+            None
+        } else {
+            Some(rem.strip_prefix(':')?)
+        };
+        (host, port)
+    } else if let Some((h, p)) = authority.split_once(':') {
+        (h, Some(p))
+    } else {
+        (authority, None)
+    };
+
+    let host_l = host.to_ascii_lowercase();
+    if host_l != "127.0.0.1" && host_l != "localhost" && host_l != "::1" {
+        return None;
+    }
+
+    if let Some(p) = port_opt {
+        if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let port_num: u16 = p.parse().ok()?;
+        if port_num == 0 {
+            return None;
+        }
+    }
+
+    Some(trimmed.to_string())
+}
+
+/// Validates a `#RGB` or `#RRGGBB` CSS hex color from an external `app.toml`.
+pub fn parse_hex_color(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    let hex = s.strip_prefix('#')?;
+    if (hex.len() == 3 || hex.len() == 6) && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(s.to_string())
+    } else {
+        None
+    }
+}
+
+/// Sanitizes an optional 1–2 character `icon` glyph from `app.toml`.
+fn sanitize_glyph(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.is_empty() || s.chars().any(|c| c.is_control() || matches!(c, '<' | '>' | '"' | '\'')) {
+        return None;
+    }
+    let glyph: String = s.chars().take(2).collect();
+    if glyph.is_empty() { None } else { Some(glyph) }
+}
+
+/// Builds a [`DiscoveredApp`] from `<game>/surfaces/apps/<id>/` contents:
+/// - Accepts local `index.html` apps (`badge = "WEB"`, uses `app_dir`), OR
+/// - External loopback companion apps whose `app.toml` specifies a valid `url = "http://127.0.0.1:..."`
+///   or `http://localhost:...` (`badge = "NET"`, uses `url`).
+pub fn build_web_app_from_manifest(
+    id: &str,
+    has_index_html: bool,
+    meta_txt: &str,
+) -> Option<DiscoveredApp> {
+    if id.is_empty() || id == OWN_APP_ID || id.starts_with('.') {
+        return None;
+    }
+
+    let raw_url = parse_toml_str(meta_txt, "url");
+    let valid_url = raw_url.as_deref().and_then(validate_loopback_url);
+
+    // If `url` was specified in `app.toml` but failed loopback validation and there's no local HTML, reject.
+    if !has_index_html && valid_url.is_none() {
+        return None;
+    }
+
+    let is_external_url = valid_url.is_some();
+    let brand = brand_for(id);
+    let title = parse_toml_str(meta_txt, "title")
+        .filter(|t| !t.trim().is_empty())
+        .or_else(|| brand.title.map(String::from))
+        .unwrap_or_else(|| pretty_title(id));
+    let producer = parse_toml_str(meta_txt, "producer")
+        .filter(|p| !p.trim().is_empty())
+        .unwrap_or_else(|| "cef".to_string());
+    let app_dir = if is_external_url {
+        String::new()
+    } else {
+        parse_toml_str(meta_txt, "app_dir")
+            .filter(|d| !d.trim().is_empty())
+            .unwrap_or_else(|| format!("surfaces/apps/{id}"))
+    };
+    let glyph = parse_toml_str(meta_txt, "icon")
+        .as_deref()
+        .and_then(sanitize_glyph)
+        .unwrap_or_else(|| {
+            if brand.glyph.is_empty() {
+                monogram(&title)
+            } else {
+                brand.glyph.to_string()
+            }
+        });
+    let color_a = parse_toml_str(meta_txt, "color")
+        .or_else(|| parse_toml_str(meta_txt, "color_a"))
+        .as_deref()
+        .and_then(parse_hex_color)
+        .unwrap_or_else(|| brand.color_a.to_string());
+    let color_b = parse_toml_str(meta_txt, "color_b")
+        .as_deref()
+        .and_then(parse_hex_color)
+        .unwrap_or_else(|| brand.color_b.to_string());
+
+    Some(DiscoveredApp {
+        id: format!("web:{id}"),
+        title,
+        glyph,
+        color_a,
+        color_b,
+        badge: if is_external_url { "NET" } else { "WEB" },
+        kind: AppKind::WebApp,
+        module: id.to_string(),
+        menu_action: String::new(),
+        app_dir,
+        url: valid_url.unwrap_or_default(),
+        producer,
+        commands: Vec::new(),
+    })
+}
+
 /// Well-known web phone app directory slugs probed directly in addition to `list_dir` so apps
 /// stored in overlay/virtual filesystems are always discovered reliably.
-const KNOWN_WEB_APP_IDS: &[&str] = &["crime_syndicate"];
+const KNOWN_WEB_APP_IDS: &[&str] = &["crime_syndicate", "vicenet"];
 
-/// Scans `<game>/surfaces/apps/` for installed web phone apps (`index.html`, optional `app.toml`).
+/// Scans `<game>/surfaces/apps/` for installed web phone apps (`index.html` and/or loopback `app.toml`).
 pub fn scan_installed_web_apps(extra_candidates: &[String]) -> Vec<DiscoveredApp> {
     let mut out = Vec::new();
     let dir = sys::exe_dir();
@@ -231,42 +398,20 @@ pub fn scan_installed_web_apps(extra_candidates: &[String]) -> Vec<DiscoveredApp
             continue;
         }
         let index_path = WidePath::join(&[&dir], &format!("surfaces\\apps\\{id}\\index.html"));
-        if sys::read_file(&index_path, 16).is_none() {
-            continue;
-        }
+        let has_index = sys::read_file(&index_path, 16).is_some();
 
         let meta_path = WidePath::join(&[&dir], &format!("surfaces\\apps\\{id}\\app.toml"));
         let meta_txt = sys::read_file(&meta_path, 4096)
             .and_then(|b| String::from_utf8(b).ok())
             .unwrap_or_default();
 
-        let brand = brand_for(&id);
-        let title = parse_toml_str(&meta_txt, "title")
-            .or_else(|| brand.title.map(String::from))
-            .unwrap_or_else(|| pretty_title(&id));
-        let producer = parse_toml_str(&meta_txt, "producer").unwrap_or_else(|| "cef".to_string());
-        let app_dir = parse_toml_str(&meta_txt, "app_dir")
-            .unwrap_or_else(|| format!("surfaces/apps/{id}"));
-        let glyph = if brand.glyph.is_empty() {
-            monogram(&title)
-        } else {
-            brand.glyph.to_string()
-        };
+        if !has_index && meta_txt.is_empty() {
+            continue;
+        }
 
-        out.push(DiscoveredApp {
-            id: format!("web:{id}"),
-            title,
-            glyph,
-            color_a: brand.color_a,
-            color_b: brand.color_b,
-            badge: "WEB",
-            kind: AppKind::WebApp,
-            module: id,
-            menu_action: String::new(),
-            app_dir,
-            producer,
-            commands: Vec::new(),
-        });
+        if let Some(app) = build_web_app_from_manifest(&id, has_index, &meta_txt) {
+            out.push(app);
+        }
     }
 
     out.sort_by(|a, b| a.title.cmp(&b.title));
@@ -286,13 +431,14 @@ pub fn discover_apps(g: &Game<'_>, cfg: &Config) -> Vec<DiscoveredApp> {
             id: "builtin:quick_trainer".to_string(),
             title: "Quick Trainer".to_string(),
             glyph: "⚡".to_string(),
-            color_a: "#7c3aed",
-            color_b: "#00e5ff",
+            color_a: "#7c3aed".to_string(),
+            color_b: "#00e5ff".to_string(),
             badge: "OS",
             kind: AppKind::BuiltIn,
             module: String::new(),
             menu_action: String::new(),
             app_dir: String::new(),
+            url: String::new(),
             producer: String::new(),
             commands: Vec::new(),
         });
@@ -312,8 +458,33 @@ pub fn discover_apps(g: &Game<'_>, cfg: &Config) -> Vec<DiscoveredApp> {
         web_candidates.push(slug);
     }
 
-    // Installed Web Phone Apps (e.g. SYNDICATE OS).
-    let web_apps = scan_installed_web_apps(&web_candidates);
+    // Installed Web Phone Apps (e.g. SYNDICATE OS) & loopback external companion apps (e.g. ViceNET).
+    let mut web_apps = scan_installed_web_apps(&web_candidates);
+
+    // Optional configured ViceNET Bridge URL: automatically pins a ViceNET app tile on Homescreen
+    // unless `surfaces/apps/vicenet/app.toml` already supplied one.
+    if let Some(valid_vn) = validate_loopback_url(&cfg.vicenet_url) {
+        if !web_apps.iter().any(|a| a.module == "vicenet") {
+            let brand = brand_for("vicenet");
+            web_apps.push(DiscoveredApp {
+                id: "web:vicenet".to_string(),
+                title: brand.title.unwrap_or("ViceNET").to_string(),
+                glyph: brand.glyph.to_string(),
+                color_a: brand.color_a.to_string(),
+                color_b: brand.color_b.to_string(),
+                badge: "NET",
+                kind: AppKind::WebApp,
+                module: "vicenet".to_string(),
+                menu_action: String::new(),
+                app_dir: String::new(),
+                url: valid_vn,
+                producer: "cef".to_string(),
+                commands: Vec::new(),
+            });
+            web_apps.sort_by(|a, b| a.title.cmp(&b.title));
+        }
+    }
+
     apps.extend(web_apps);
 
     let mut bus_mods: Vec<DiscoveredApp> = Vec::new();
@@ -337,13 +508,14 @@ pub fn discover_apps(g: &Game<'_>, cfg: &Config) -> Vec<DiscoveredApp> {
             id: format!("mod:{module}"),
             title,
             glyph,
-            color_a: brand.color_a,
-            color_b: brand.color_b,
+            color_a: brand.color_a.to_string(),
+            color_b: brand.color_b.to_string(),
             badge: "MOD",
             kind: AppKind::BusMod,
             module: module.to_string(),
             menu_action: String::new(),
             app_dir: String::new(),
+            url: String::new(),
             producer: String::new(),
             commands: Vec::new(),
         });
@@ -393,13 +565,14 @@ pub fn discover_apps(g: &Game<'_>, cfg: &Config) -> Vec<DiscoveredApp> {
         id: "builtin:settings".to_string(),
         title: "Settings".to_string(),
         glyph: "⚙".to_string(),
-        color_a: "#475569",
-        color_b: "#0ea5e9",
+        color_a: "#475569".to_string(),
+        color_b: "#0ea5e9".to_string(),
         badge: "OS",
         kind: AppKind::BuiltIn,
         module: String::new(),
         menu_action: String::new(),
         app_dir: String::new(),
+        url: String::new(),
         producer: String::new(),
         commands: Vec::new(),
     });
@@ -436,13 +609,14 @@ pub fn serialize_os_state(
     out.push_str(&format!(",\"clock\":\"{clock}\""));
     out.push_str(&format!(",\"hp\":{hp},\"max_hp\":{max_hp},\"wanted\":{wanted},\"cash\":{cash}"));
     out.push_str(&format!(
-        ",\"theme\":\"{}\",\"theme_label\":\"{}\",\"grid_cols\":{},\"show_quick_trainer\":{},\"auto_open_home\":{},\"force_home\":{}",
+        ",\"theme\":\"{}\",\"theme_label\":\"{}\",\"grid_cols\":{},\"show_quick_trainer\":{},\"auto_open_home\":{},\"force_home\":{},\"vicenet_url\":\"{}\"",
         cfg.theme.slug(),
         json_escape(cfg.theme.label()),
         cfg.grid_cols,
         cfg.show_quick_trainer,
         cfg.auto_open_home,
-        force_home
+        force_home,
+        json_escape(&cfg.vicenet_url)
     ));
     out.push_str(&format!(
         ",\"trainer\":{{\"god\":{},\"never_wanted\":{},\"super_run\":{},\"super_jump\":{},\"weather\":\"{}\"}}",
@@ -571,5 +745,73 @@ app_dir = "surfaces/apps/crime_syndicate"
         assert_eq!(parse_toml_str(raw, "producer").as_deref(), Some("cef"));
         assert_eq!(parse_toml_str(raw, "app_dir").as_deref(), Some("surfaces/apps/crime_syndicate"));
         assert_eq!(parse_toml_str(raw, "missing"), None);
+    }
+
+    #[test]
+    fn loopback_url_validator_accepts_only_safe_local_urls() {
+        assert_eq!(
+            validate_loopback_url("http://127.0.0.1:8080/phone-3d").as_deref(),
+            Some("http://127.0.0.1:8080/phone-3d")
+        );
+        assert_eq!(
+            validate_loopback_url("  http://localhost:8080/  ").as_deref(),
+            Some("http://localhost:8080/")
+        );
+        assert_eq!(
+            validate_loopback_url("https://[::1]:8443/app?v=1").as_deref(),
+            Some("https://[::1]:8443/app?v=1")
+        );
+        assert_eq!(
+            validate_loopback_url("http://127.0.0.1").as_deref(),
+            Some("http://127.0.0.1")
+        );
+
+        // Must reject remote hosts, userinfo spoofing, bad schemes, bad ports, injection chars
+        assert_eq!(validate_loopback_url(""), None);
+        assert_eq!(validate_loopback_url("https://example.com/phone"), None);
+        assert_eq!(validate_loopback_url("http://127.0.0.1.evil.com:8080/"), None);
+        assert_eq!(validate_loopback_url("http://127.0.0.1@evil.com/"), None);
+        assert_eq!(validate_loopback_url("http://localhost:0/"), None);
+        assert_eq!(validate_loopback_url("http://localhost:99999/"), None);
+        assert_eq!(validate_loopback_url("javascript:alert(1)"), None);
+        assert_eq!(validate_loopback_url("file:///C:/Windows/win.ini"), None);
+        assert_eq!(validate_loopback_url("http://127.0.0.1:8080/a\nb"), None);
+        assert_eq!(validate_loopback_url("http://127.0.0.1:8080/\"bad"), None);
+    }
+
+    #[test]
+    fn app_toml_builds_external_loopback_companion_and_rejects_remote_urls() {
+        let vicenet_toml = r##"
+title = "ViceNET"
+url = "http://127.0.0.1:8080/phone-3d"
+icon = "VN"
+color = "#ff2e93"
+color_b = "#00e5ff"
+"##;
+        let app = build_web_app_from_manifest("vicenet", false, vicenet_toml)
+            .expect("valid loopback app.toml should be discovered without index.html");
+        assert_eq!(app.id, "web:vicenet");
+        assert_eq!(app.title, "ViceNET");
+        assert_eq!(app.glyph, "VN");
+        assert_eq!(app.color_a, "#ff2e93");
+        assert_eq!(app.color_b, "#00e5ff");
+        assert_eq!(app.badge, "NET");
+        assert_eq!(app.url, "http://127.0.0.1:8080/phone-3d");
+        assert!(app.app_dir.is_empty());
+
+        // Remote URL without index.html must be rejected!
+        let bad_toml = r#"
+title = "Remote"
+url = "https://evil.example.com/app"
+"#;
+        assert!(build_web_app_from_manifest("evil", false, bad_toml).is_none());
+
+        // Local index.html app without URL works as WEB app
+        let local = build_web_app_from_manifest("crime_syndicate", true, "")
+            .expect("local index.html app should be discovered");
+        assert_eq!(local.title, "SYNDICATE OS");
+        assert_eq!(local.badge, "WEB");
+        assert_eq!(local.app_dir, "surfaces/apps/crime_syndicate");
+        assert!(local.url.is_empty());
     }
 }

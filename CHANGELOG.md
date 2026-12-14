@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.1
+
+- Added generic **external loopback companion app** support in `<game>/surfaces/apps/<id>/app.toml`: any local companion app (such as **ViceNET**) can now drop an `app.toml` with a loopback `url = "http://127.0.0.1:..."` or `http://localhost:...` plus optional `title`, `icon`, `color`, and `color_b` fields, and VIper Phone OS will automatically pin a `NET` app tile on the Homescreen and launch it directly onto the 3D phone glass (`Home` / `L1+R1` returns to the Homescreen).
+- Enforced strict **loopback-only URL validation** (`127.0.0.1`, `localhost`, `[::1]` only; rejects remote hosts, userinfo spoofing, non-HTTP schemes, and invalid ports) and CSS hex color / icon sanitization.
+- Added an optional **ViceNET Bridge URL** setting (`vicenet_url`, default blank/disabled, placeholder `http://127.0.0.1:8080/phone-3d`) in both the Launcher HTML Settings UI and the on-phone Settings app, with zero hard dependency when ViceNET is not installed.
+
 ## v0.1.0
 
 - Initial release of **VIper Phone OS** (`viper-phone-os`) built on VIper SDK `6d53771` (30 Hz pre-gate D-pad navigation, 15 ms fast debounce, zero stock-phone flash, 900 ms control-block hitch guard, and multi-app `viper.phone.focus` arbitration).

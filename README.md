@@ -24,3 +24,20 @@ Turn Jason and Lucia's 3D in-hand phone into a complete, interactive **VIper Pho
 | Return to Homescreen from a Hosted Web App | `Home` / `LB + RB` (`L1 + R1`) |
 | Close 3D Phone | `B` (`Circle`) / `Backspace` / `Esc` |
 | Open Fallback OS Settings Menu | `Alt+P` (rebindable) |
+
+## Adding an External Companion App (e.g. ViceNET)
+
+Any local companion tool running on `127.0.0.1` / `localhost` can register an app icon on the VIper Phone OS Homescreen with zero code changes by creating `<game>/surfaces/apps/<id>/app.toml`:
+
+```toml
+title = "ViceNET"
+url = "http://127.0.0.1:8080/phone-3d"
+icon = "V"
+color = "#ec4899"
+color_b = "#06b6d4"
+```
+
+- Only strict loopback URLs (`http://127.0.0.1:...`, `http://localhost:...`, `http://[::1]:...`) are accepted.
+- Listen to `window.addEventListener("viper-nav", e => ...)` (`e.detail.dir`: `up`, `down`, `left`, `right`, `select`, `back`, `next`, `prev`) for 30 Hz D-pad navigation.
+- Press `Home` or `LB+RB` (`L1+R1`) anytime to return to the VIper Phone OS Homescreen.
+- You can also configure an optional **ViceNET Bridge URL** directly in the VIper Launcher Settings UI (`vicenet_url`).

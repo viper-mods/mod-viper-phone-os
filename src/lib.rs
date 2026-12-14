@@ -36,9 +36,10 @@ use viper::phone::{
 };
 use viper::{Args, Chord, Flow, Game, Key, Mod, Result};
 use viper_rt::pad::{self, PadButton};
-use viper_rt::surface::{self, PHONE_NATIVE_H, PHONE_NATIVE_W};
+use viper_rt::surface::{self, DEFAULT_SHM_FILE, PHONE_NATIVE_H, PHONE_NATIVE_W};
+use viper_rt::sys::{self, WidePath};
 
-use crate::config::{Config, Theme};
+use crate::config::{Config, Theme, DEFAULT_VICENET_URL};
 use crate::discovery::{
     discover_apps, serialize_os_state, AppKind, DiscoveredApp, OWN_APP_ID,
 };
@@ -113,6 +114,7 @@ pub enum PhoneOsAction {
     ToggleGrid,
     ToggleQuickTrainer,
     ToggleAutoHome,
+    ToggleViceNet,
     StockPhone,
     Unknown(String),
 }
@@ -194,6 +196,7 @@ impl PhoneOsAction {
             "toggle_grid" => PhoneOsAction::ToggleGrid,
             "toggle_quick_trainer" => PhoneOsAction::ToggleQuickTrainer,
             "toggle_auto_home" => PhoneOsAction::ToggleAutoHome,
+            "toggle_vicenet" => PhoneOsAction::ToggleViceNet,
             "stock_phone" => PhoneOsAction::StockPhone,
             other => PhoneOsAction::Unknown(other.to_string()),
         }
@@ -223,6 +226,55 @@ fn reclaim_home(g: &Game<'_>, state: &SharedState, notify_user: bool) {
     }
 }
 
+fn toml_escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// Formats `<game>/surfaces/active_phone.toml` for an external loopback companion URL app
+/// (`url = "http://127.0.0.1:..."`), matching `SurfaceSupervisor::parse_active_manifest`.
+pub fn format_active_url_manifest(
+    id: &str,
+    title: &str,
+    url: &str,
+    producer: &str,
+    width: u32,
+    height: u32,
+) -> String {
+    let prod = if producer.is_empty() { "cef" } else { producer };
+    format!(
+        "# Managed by VIper phone surface runtime. Read by viper-play to launch the surface host.\n\
+         id = \"{}\"\n\
+         title = \"{}\"\n\
+         producer = \"{}\"\n\
+         region = \"{DEFAULT_SHM_FILE}\"\n\
+         width = {width}\n\
+         height = {height}\n\
+         url = \"{}\"\n",
+        toml_escape(id),
+        toml_escape(title),
+        toml_escape(prod),
+        toml_escape(url)
+    )
+}
+
+fn write_active_url_manifest(
+    id: &str,
+    title: &str,
+    url: &str,
+    producer: &str,
+    width: u32,
+    height: u32,
+) {
+    let dir = sys::exe_dir();
+    let surfaces_dir = WidePath::join(&[&dir], "surfaces");
+    if !sys::is_dir(&surfaces_dir) {
+        let _ = sys::create_dir(&surfaces_dir);
+    }
+    let body = format_active_url_manifest(id, title, url, producer, width, height);
+    let path = WidePath::join(&[&dir], "surfaces\\active_phone.toml");
+    let _ = sys::write_file_atomic(&path, body.as_bytes());
+}
+
 fn launch_web_app(g: &Game<'_>, state: &SharedState, target_id: &str) -> String {
     let app = {
         let st = state.borrow();
@@ -235,14 +287,25 @@ fn launch_web_app(g: &Game<'_>, state: &SharedState, target_id: &str) -> String 
         return format!("Web app '{target_id}' not found");
     };
 
-    write_active_app_manifest(
-        &app.module,
-        &app.title,
-        &app.app_dir,
-        &app.producer,
-        PHONE_NATIVE_W,
-        PHONE_NATIVE_H,
-    );
+    if !app.url.is_empty() {
+        write_active_url_manifest(
+            &app.module,
+            &app.title,
+            &app.url,
+            &app.producer,
+            PHONE_NATIVE_W,
+            PHONE_NATIVE_H,
+        );
+    } else {
+        write_active_app_manifest(
+            &app.module,
+            &app.title,
+            &app.app_dir,
+            &app.producer,
+            PHONE_NATIVE_W,
+            PHONE_NATIVE_H,
+        );
+    }
     let _ = g.emit(PHONE_FOCUS_EVENT, Args::new().with(app.module.as_str()));
 
     state.borrow_mut().hosted_web_app = Some(app.title.clone());
@@ -250,11 +313,16 @@ fn launch_web_app(g: &Game<'_>, state: &SharedState, target_id: &str) -> String 
         "Phone OS: Launched {} (Home or LB+RB to return)",
         app.title
     ));
+    let target_desc = if app.url.is_empty() {
+        app.app_dir.as_str()
+    } else {
+        app.url.as_str()
+    };
     viper::log!(
         "viper-phone-os: launched hosted web app '{}' ({}) -> {}",
         app.title,
         app.module,
-        app.app_dir
+        target_desc
     );
     format!("Launched {}", app.title)
 }
@@ -466,6 +534,20 @@ impl PhoneApp for PhoneOsApp {
                     "Auto-Open Homescreen: OFF"
                 });
             }
+            PhoneOsAction::ToggleViceNet => {
+                let mut st = self.state.borrow_mut();
+                if st.cfg.vicenet_url.is_empty() {
+                    st.cfg.vicenet_url = DEFAULT_VICENET_URL.to_string();
+                    st.cfg.save(g);
+                    st.refresh_apps(g);
+                    st.set_toast("ViceNET Bridge: Enabled (localhost:8080)");
+                } else {
+                    st.cfg.vicenet_url.clear();
+                    st.cfg.save(g);
+                    st.refresh_apps(g);
+                    st.set_toast("ViceNET Bridge: Disabled");
+                }
+            }
             PhoneOsAction::StockPhone => {
                 phone.set_active(false);
                 switched_away = true;
@@ -635,7 +717,7 @@ fn register(m: &mut Mod) {
             let web_n = st.apps.iter().filter(|a| a.kind == AppKind::WebApp).count();
             let titles: Vec<String> = st.apps.iter().map(|a| a.title.clone()).collect();
             viper::log!(
-                "viper-phone-os v0.1.0 started: {total} apps ({mods_n} bus mods, {web_n} web apps) [{}]",
+                "viper-phone-os v0.1.1 started: {total} apps ({mods_n} bus mods, {web_n} web apps) [{}]",
                 titles.join(", ")
             );
             if st.cfg.claim_phone_on_start {
@@ -805,7 +887,27 @@ mod tests {
         assert_eq!(PhoneOsAction::parse(r#"{"action":"toggle_grid"}"#), PhoneOsAction::ToggleGrid);
         assert_eq!(PhoneOsAction::parse(r#"{"action":"toggle_quick_trainer"}"#), PhoneOsAction::ToggleQuickTrainer);
         assert_eq!(PhoneOsAction::parse(r#"{"action":"toggle_auto_home"}"#), PhoneOsAction::ToggleAutoHome);
+        assert_eq!(PhoneOsAction::parse(r#"{"action":"toggle_vicenet"}"#), PhoneOsAction::ToggleViceNet);
         assert_eq!(PhoneOsAction::parse(r#"{"action":"stock_phone"}"#), PhoneOsAction::StockPhone);
+    }
+
+    #[test]
+    fn url_manifest_matches_surface_supervisor_schema() {
+        let toml = format_active_url_manifest(
+            "vicenet",
+            "ViceNET",
+            "http://127.0.0.1:8080/phone-3d",
+            "cef",
+            512,
+            1024,
+        );
+        assert!(toml.contains("id = \"vicenet\""));
+        assert!(toml.contains("title = \"ViceNET\""));
+        assert!(toml.contains("producer = \"cef\""));
+        assert!(toml.contains("width = 512"));
+        assert!(toml.contains("height = 1024"));
+        assert!(toml.contains("url = \"http://127.0.0.1:8080/phone-3d\""));
+        assert!(!toml.contains("app_dir ="));
     }
 
     #[test]

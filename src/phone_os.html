@@ -222,6 +222,7 @@
     color: var(--accent);
   }
   .app-badge.web { color: #ff7ab6; border-color: rgba(255, 122, 182, 0.55); }
+  .app-badge.net { color: #34d399; border-color: rgba(52, 211, 153, 0.55); }
   .app-badge.os { color: #67e8f9; border-color: rgba(103, 232, 249, 0.55); }
   .app-name {
     margin-top: 8px;
@@ -578,6 +579,7 @@
       grid_cols: state.grid_cols,
       show_quick_trainer: state.show_quick_trainer,
       auto_open_home: state.auto_open_home,
+      vicenet_url: state.vicenet_url,
       trainer: state.trainer,
       apps: state.apps
     });
@@ -637,7 +639,7 @@
 
       for (var i = 0; i < apps.length; i++) {
         var a = apps[i];
-        var badgeCls = a.kind === "webapp" ? "web" : (a.kind === "builtin" ? "os" : "");
+        var badgeCls = a.badge === "NET" ? "net" : (a.kind === "webapp" ? "web" : (a.kind === "builtin" ? "os" : ""));
         html +=
           '<div class="app-tile" data-focus="1" data-role="grid" data-idx="' + i + '" data-app-id="' + esc(a.id) + '">' +
             '<div class="app-icon" style="background:linear-gradient(145deg,' + esc(a.ca) + ',' + esc(a.cb) + ')">' +
@@ -754,7 +756,7 @@
         '<div class="app-header">' +
           '<div class="home-btn" data-focus="1" data-act="go_home">◀ Home</div>' +
           '<div class="app-hdr-title">Phone OS Settings</div>' +
-          '<div class="app-hdr-tag">v0.1.0</div>' +
+          '<div class="app-hdr-tag">v0.1.1</div>' +
         '</div>' +
         '<div class="list">' +
           '<div class="sec-label">Wallpaper Theme</div>';
@@ -768,6 +770,7 @@
       html += rowHtml("toggle_grid", "", "App Grid Density", "Columns shown on Homescreen", (state.grid_cols === 4 ? "4 COLS" : "3 COLS"), true, false);
       html += rowHtml("toggle_quick_trainer", "", "Quick Trainer App", "Show built-in Trainer on Homescreen", state.show_quick_trainer ? "ON" : "OFF", !!state.show_quick_trainer, false);
       html += rowHtml("toggle_auto_home", "", "Open on Homescreen", "Reset to Homescreen on phone open", state.auto_open_home ? "ON" : "OFF", !!state.auto_open_home, false);
+      html += rowHtml("toggle_vicenet", "", "ViceNET Companion Bridge", state.vicenet_url ? state.vicenet_url : "Optional local loopback URL (default off)", state.vicenet_url ? "ON" : "OFF", !!state.vicenet_url, false);
       html += rowHtml("stock_phone", "", "Switch to Stock Phone", "Toggle back anytime with Y / Tab", "STOCK", false, false);
       html += '<div class="sec-label">Live 3D Phone Diagnostics</div>';
       html += '<div class="diag-card" id="diag-live"></div>';
