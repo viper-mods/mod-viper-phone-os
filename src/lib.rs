@@ -50,11 +50,13 @@ use crate::trainer::TrainerState;
 viper::register!(register);
 
 const PHONE_OS_HTML: &str = include_str!("phone_os.html");
-const UI_VERSION: &str = "0.1.4";
+const UI_VERSION: &str = "0.1.5";
 const APP_TITLE: &str = "VIper Phone OS";
 const APP_DIR: &str = "surfaces/apps/viper_phone_os";
 const RELOAD_COOLDOWN_MS: u64 = 3_000;
 const MAX_RELOAD_ATTEMPTS: u8 = 3;
+const PING_INTERVAL_MS: u64 = 2_000;
+const MAX_PINGS: u8 = 6;
 
 /// Shared mutable runtime state for VIper Phone OS.
 struct OsState {
@@ -74,6 +76,11 @@ struct OsState {
     /// Rate-limiting state for stale-UI reload requests so queued pre-boot messages never flood CEF.
     last_reload_req_ms: u64,
     reload_req_count: u8,
+    /// Active ping handshake state so we immediately re-identify UI version even after SHM flush.
+    last_ping_ms: u64,
+    ping_count: u8,
+    /// Rate-limited `on_open` telemetry log counter.
+    open_log_count: u8,
     /// Rate-limited view transition log counter.
     view_log_count: u8,
 }
@@ -92,8 +99,25 @@ impl OsState {
             ui_connected: false,
             last_reload_req_ms: 0,
             reload_req_count: 0,
+            last_ping_ms: 0,
+            ping_count: 0,
+            open_log_count: 0,
             view_log_count: 0,
         }
+    }
+
+    /// Returns `true` when we should send a `{"type":"ping"}` to prompt the active phone page
+    /// to report its `ui_ver` and loaded URL.
+    fn should_ping(&mut self, now_ms: u64) -> bool {
+        if self.ui_connected || self.ping_count >= MAX_PINGS {
+            return false;
+        }
+        if self.ping_count > 0 && now_ms.saturating_sub(self.last_ping_ms) < PING_INTERVAL_MS {
+            return false;
+        }
+        self.ping_count += 1;
+        self.last_ping_ms = now_ms;
+        true
     }
 
     /// Evaluates a `Hello { ui_ver }` handshake. Returns `Some(attempt)` when a reload should be
@@ -130,7 +154,7 @@ type SharedState = Rc<RefCell<OsState>>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PhoneOsAction {
-    Hello { ui_ver: String },
+    Hello { ui_ver: String, url: String },
     ViewChanged { view: String },
     Refresh,
     OpenMenu { module: String },
@@ -200,6 +224,7 @@ impl PhoneOsAction {
         match act.as_str() {
             "hello" => PhoneOsAction::Hello {
                 ui_ver: json_str_field(raw, "ui_ver").unwrap_or_default(),
+                url: json_str_field(raw, "url").unwrap_or_default(),
             },
             "view" => PhoneOsAction::ViewChanged {
                 view: json_str_field(raw, "view").unwrap_or_default(),
@@ -413,13 +438,35 @@ impl PhoneApp for PhoneOsApp {
     }
 
     fn on_open(&mut self, g: &Game<'_>, phone: &mut PhoneSession) -> Result<()> {
-        let force_home = {
+        let now_ms = viper_rt::sys::now_ms();
+        let stats = phone.stats();
+        let (force_home, open_idx, ui_conn, do_ping) = {
             let mut st = self.state.borrow_mut();
             st.refresh_apps(g);
-            st.cfg.auto_open_home
+            let idx = if st.open_log_count < 10 {
+                st.open_log_count += 1;
+                Some(st.open_log_count)
+            } else {
+                None
+            };
+            let ping = st.should_ping(now_ms);
+            (st.cfg.auto_open_home, idx, st.ui_connected, ping)
         };
+        if let Some(idx) = open_idx {
+            viper::log!(
+                "viper-phone-os: open #{idx} (seq={}, prod_pid={}, prod_state={}, prod_hb={}, blits={}, ui_connected={ui_conn})",
+                stats.shm_seq,
+                stats.prod_pid,
+                stats.prod_state,
+                stats.prod_hb_ms,
+                stats.phone_blits
+            );
+        }
         if force_home {
             phone.set_capture_back(false);
+        }
+        if do_ping {
+            phone.send_json("{\"type\":\"ping\"}");
         }
         push_snapshot(g, phone, &self.state, force_home);
         Ok(())
@@ -438,7 +485,7 @@ impl PhoneApp for PhoneOsApp {
         let mut switched_away = false;
 
         match action {
-            PhoneOsAction::Hello { ui_ver } => {
+            PhoneOsAction::Hello { ui_ver, url } => {
                 let now_ms = viper_rt::sys::now_ms();
                 let (was_connected, reload_attempt) = {
                     let mut st = self.state.borrow_mut();
@@ -451,12 +498,16 @@ impl PhoneApp for PhoneOsApp {
                 };
                 if ui_ver == UI_VERSION {
                     if !was_connected {
-                        viper::log!("viper-phone-os: phone UI v{UI_VERSION} connected cleanly");
+                        if url.is_empty() {
+                            viper::log!("viper-phone-os: phone UI v{UI_VERSION} connected cleanly");
+                        } else {
+                            viper::log!("viper-phone-os: phone UI v{UI_VERSION} connected cleanly (url={url})");
+                        }
                     }
                 } else {
                     if let Some(attempt) = reload_attempt {
                         viper::log!(
-                            "viper-phone-os: stale phone UI detected (got '{ui_ver}', expected '{UI_VERSION}', reload {attempt}/{MAX_RELOAD_ATTEMPTS})"
+                            "viper-phone-os: stale phone UI detected (got '{ui_ver}', expected '{UI_VERSION}', url='{url}', reload {attempt}/{MAX_RELOAD_ATTEMPTS})"
                         );
                         phone.send_json("{\"type\":\"reload\"}");
                     }
@@ -716,11 +767,15 @@ impl PhoneApp for PhoneOsApp {
 
     fn on_tick(&mut self, g: &Game<'_>, phone: &mut PhoneSession) -> Result<()> {
         let now = viper_rt::sys::now_ms();
-        {
+        let do_ping = {
             let mut st = self.state.borrow_mut();
             if now.saturating_sub(st.last_scan_ms) >= 1500 {
                 st.refresh_apps(g);
             }
+            st.should_ping(now)
+        };
+        if do_ping {
+            phone.send_json("{\"type\":\"ping\"}");
         }
         push_snapshot(g, phone, &self.state, false);
         Ok(())
@@ -1051,8 +1106,11 @@ mod tests {
     #[test]
     fn phone_os_action_parses_all_core_commands() {
         assert_eq!(
-            PhoneOsAction::parse(r#"{"action":"hello","ui_ver":"0.1.4"}"#),
-            PhoneOsAction::Hello { ui_ver: "0.1.4".to_string() }
+            PhoneOsAction::parse(r#"{"action":"hello","ui_ver":"0.1.5","url":"viper://app/index.html?v=abc"}"#),
+            PhoneOsAction::Hello {
+                ui_ver: "0.1.5".to_string(),
+                url: "viper://app/index.html?v=abc".to_string(),
+            }
         );
         assert_eq!(
             PhoneOsAction::parse(r#"{"action":"view","view":"quick_trainer"}"#),

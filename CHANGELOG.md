@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.5
+
+- **Fixed Left-Stick Phantom Phone Navigation (`viper` `562e79b`)**: `PhoneRuntime` now strictly ignores analog Left Stick deflection (`left_stick_x/y`) so walking or driving with the 3D phone out (especially with XInput bridges like DualSense Edge Mapper) NEVER fires phantom `Up`/`Down`/`Left`/`Right` cursor moves — only the D-Pad navigates the 3D phone!
+- **Stronger Native Stock-Phone D-Pad & Accept Isolation (`viper` `562e79b`)**: `block_phone_game_controls()` now also suppresses related physical bindings for D-Pad Up/Down/Left/Right and Accept (`Cross`/`A`) while keeping `Circle`/`B` cancel and walking/camera/driving sticks 100% native, preventing GTA VI's native stock phone from reacting underneath VIper Phone OS.
+- **Active `ping` Handshake & Live Producer Telemetry**: `on_open` and `on_tick` now send `{"type":"ping"}` until `v0.1.5` acknowledges with `ui_ver` + loaded URL, and log live `seq`, `prod_pid`, `prod_state`, `prod_hb`, and `blits` (plus sanitized manifest folder tail) so we can always verify live browser host state even after startup SHM flush. Also fixed read-only `window.viper` assignment in `phone_os.html`.
+
 ## v0.1.4
 
 - **Fixed Persistent SHM Stale-Message Flood (`viper` `aacd8c7`)**: opening an existing `phone_surface.shm` now drains all stale queued `producer -> consumer` messages from prior sessions and pre-world CEF boot respawns (fixing the 164-message `Hello { ui_ver: "" }` burst that triggered rapid reload loops on first phone open).

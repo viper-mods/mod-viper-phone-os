@@ -794,7 +794,7 @@
       var html =
         '<div class="hero">' +
           '<div class="hero-title">VIper Phone OS</div>' +
-          '<div class="hero-sub">' + apps.length + ' Apps · v0.1.4</div>' +
+          '<div class="hero-sub">' + apps.length + ' Apps · v0.1.5</div>' +
         '</div>' +
         '<div class="grid-wrap"><div class="app-grid ' + (cols === 4 ? 'cols-4' : '') + '">';
 
@@ -991,7 +991,7 @@
         '<div class="app-header">' +
           '<div class="home-btn" data-act="go_home">◀ Home</div>' +
           '<div class="app-hdr-title">Phone OS Settings</div>' +
-          '<div class="app-hdr-tag">v0.1.4</div>' +
+          '<div class="app-hdr-tag">v0.1.5</div>' +
         '</div>' +
         '<div class="list">' +
           '<div class="sec-label">Wallpaper Theme</div>';
@@ -1235,6 +1235,11 @@
         return;
       }
 
+      if (msg.type === "ping") {
+        sendHello();
+        return;
+      }
+
       if (msg.type === "mirror_state") {
         mirror = msg;
         if (view !== "mirror") {
@@ -1296,8 +1301,14 @@
     }
   });
 
-  // Wire VIper bridge (CEF + Servo fallback)
-  window.viper = window.viper || {};
+  function sendHello() {
+    var href = "";
+    try { href = String((window.location && window.location.href) || ""); } catch (_) {}
+    send({ action: "hello", ui_ver: "0.1.5", url: href });
+  }
+
+  // Wire VIper bridge (CEF + Servo fallback) without assigning to read-only `window.viper`
+  if (!window.viper) window.viper = {};
   window.viper.onmessage = onMessage;
   window.addEventListener("vipermessage", function (e) { onMessage(e.detail); });
   window.viper.oninput = function (ev) {
@@ -1307,7 +1318,7 @@
     if (dir) handleNav(dir);
   };
 
-  send({ action: "hello", ui_ver: "0.1.4" });
+  sendHello();
 })();
 </script>
 </body>
