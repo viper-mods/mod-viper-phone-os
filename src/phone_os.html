@@ -794,7 +794,7 @@
       var html =
         '<div class="hero">' +
           '<div class="hero-title">VIper Phone OS</div>' +
-          '<div class="hero-sub">' + apps.length + ' Apps</div>' +
+          '<div class="hero-sub">' + apps.length + ' Apps · v0.1.4</div>' +
         '</div>' +
         '<div class="grid-wrap"><div class="app-grid ' + (cols === 4 ? 'cols-4' : '') + '">';
 
@@ -991,7 +991,7 @@
         '<div class="app-header">' +
           '<div class="home-btn" data-act="go_home">◀ Home</div>' +
           '<div class="app-hdr-title">Phone OS Settings</div>' +
-          '<div class="app-hdr-tag">v0.1.3</div>' +
+          '<div class="app-hdr-tag">v0.1.4</div>' +
         '</div>' +
         '<div class="list">' +
           '<div class="sec-label">Wallpaper Theme</div>';
@@ -1129,7 +1129,10 @@
       return true;
     }
     var items = getFocusable();
-    if (items.length === 0) return false;
+    if (items.length === 0) {
+      // Never let CEF's bridge.js fallback run DOM spatial nav / synthetic clicks before state renders.
+      return dir !== "back" && dir !== "home";
+    }
 
     if (dir === "home") {
       if (view !== "home") { goHome(); return true; }
@@ -1304,7 +1307,7 @@
     if (dir) handleNav(dir);
   };
 
-  send({ action: "hello", ui_ver: "0.1.3" });
+  send({ action: "hello", ui_ver: "0.1.4" });
 })();
 </script>
 </body>

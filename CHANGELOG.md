@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.4
+
+- **Fixed Persistent SHM Stale-Message Flood (`viper` `aacd8c7`)**: opening an existing `phone_surface.shm` now drains all stale queued `producer -> consumer` messages from prior sessions and pre-world CEF boot respawns (fixing the 164-message `Hello { ui_ver: "" }` burst that triggered rapid reload loops on first phone open).
+- **Double Cache-Busting for CEF Updates**: `active_phone.toml` now writes `url = "viper://app/index.html?v=<content_hash>"` alongside `# content_hash = ...` and logs materialization status (`html_ok` / `toml_ok`), guaranteeing both parsed-field manifest watchers and Chromium's URL loader immediately serve the updated UI on every update.
+- **Rate-Limited Stale-UI Handshake & Visible Version Badge**: capped stale-UI reload requests to at most 1 per 3 s (max 3 attempts, silenced once `v0.1.4` connects), logged `phone UI v0.1.4 connected cleanly` + view transitions, prevented `bridge.js` DOM spatial fallback before initial state render, and added `v0.1.4` to the Homescreen subtitle.
+
 ## v0.1.3
 
 - **Fixed Stale CEF Cache on Mod Updates (`viper` `3e1e509`)**: `active_phone.toml` now embeds an automatic content hash of the inline Phone OS HTML (`# content_hash = ...`) plus a live `ui_ver` reload handshake, guaranteeing CEF immediately loads the updated Phone OS UI after every update instead of keeping the previous version cached across launches!

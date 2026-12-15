@@ -50,9 +50,11 @@ use crate::trainer::TrainerState;
 viper::register!(register);
 
 const PHONE_OS_HTML: &str = include_str!("phone_os.html");
-const UI_VERSION: &str = "0.1.3";
+const UI_VERSION: &str = "0.1.4";
 const APP_TITLE: &str = "VIper Phone OS";
 const APP_DIR: &str = "surfaces/apps/viper_phone_os";
+const RELOAD_COOLDOWN_MS: u64 = 3_000;
+const MAX_RELOAD_ATTEMPTS: u8 = 3;
 
 /// Shared mutable runtime state for VIper Phone OS.
 struct OsState {
@@ -67,6 +69,13 @@ struct OsState {
     lb_rb_latched: bool,
     /// Rate-limited message trace counter for `viper-phone-os.log`.
     msg_log_count: u8,
+    /// Tracks whether the current-version phone HTML has connected cleanly.
+    ui_connected: bool,
+    /// Rate-limiting state for stale-UI reload requests so queued pre-boot messages never flood CEF.
+    last_reload_req_ms: u64,
+    reload_req_count: u8,
+    /// Rate-limited view transition log counter.
+    view_log_count: u8,
 }
 
 impl OsState {
@@ -80,7 +89,29 @@ impl OsState {
             hosted_web_app: None,
             lb_rb_latched: false,
             msg_log_count: 0,
+            ui_connected: false,
+            last_reload_req_ms: 0,
+            reload_req_count: 0,
+            view_log_count: 0,
         }
+    }
+
+    /// Evaluates a `Hello { ui_ver }` handshake. Returns `Some(attempt)` when a reload should be
+    /// requested (rate-limited to once every 3 s, max 3 attempts, and never after current UI connects).
+    fn check_hello_reload(&mut self, ui_ver: &str, now_ms: u64) -> Option<u8> {
+        if ui_ver == UI_VERSION {
+            self.ui_connected = true;
+            return None;
+        }
+        if self.ui_connected || self.reload_req_count >= MAX_RELOAD_ATTEMPTS {
+            return None;
+        }
+        if self.reload_req_count > 0 && now_ms.saturating_sub(self.last_reload_req_ms) < RELOAD_COOLDOWN_MS {
+            return None;
+        }
+        self.reload_req_count += 1;
+        self.last_reload_req_ms = now_ms;
+        Some(self.reload_req_count)
     }
 
     fn refresh_apps(&mut self, g: &Game<'_>) {
@@ -408,12 +439,29 @@ impl PhoneApp for PhoneOsApp {
 
         match action {
             PhoneOsAction::Hello { ui_ver } => {
-                self.state.borrow_mut().refresh_apps(g);
-                if ui_ver != UI_VERSION {
-                    viper::log!(
-                        "viper-phone-os: stale phone UI detected (got '{ui_ver}', expected '{UI_VERSION}') -> requesting reload"
-                    );
-                    phone.send_json("{\"type\":\"reload\"}");
+                let now_ms = viper_rt::sys::now_ms();
+                let (was_connected, reload_attempt) = {
+                    let mut st = self.state.borrow_mut();
+                    let prev = st.ui_connected;
+                    let attempt = st.check_hello_reload(&ui_ver, now_ms);
+                    if ui_ver == UI_VERSION {
+                        st.refresh_apps(g);
+                    }
+                    (prev, attempt)
+                };
+                if ui_ver == UI_VERSION {
+                    if !was_connected {
+                        viper::log!("viper-phone-os: phone UI v{UI_VERSION} connected cleanly");
+                    }
+                } else {
+                    if let Some(attempt) = reload_attempt {
+                        viper::log!(
+                            "viper-phone-os: stale phone UI detected (got '{ui_ver}', expected '{UI_VERSION}', reload {attempt}/{MAX_RELOAD_ATTEMPTS})"
+                        );
+                        phone.send_json("{\"type\":\"reload\"}");
+                    }
+                    // Don't flood `os_state` back into a stale/reloading page or pre-restart backlog.
+                    return Ok(());
                 }
                 if let Some(mjson) = mirror::last_snapshot_json() {
                     phone.send_json(&mjson);
@@ -424,6 +472,13 @@ impl PhoneApp for PhoneOsApp {
                 // so it returns to Homescreen instead of putting the 3D phone away!
                 let capture = matches!(view.as_str(), "quick_trainer" | "mod" | "settings");
                 phone.set_capture_back(capture);
+                {
+                    let mut st = self.state.borrow_mut();
+                    if st.view_log_count < 20 {
+                        st.view_log_count += 1;
+                        viper::log!("viper-phone-os: view -> '{view}' (capture_back={capture})");
+                    }
+                }
                 return Ok(());
             }
             PhoneOsAction::Refresh => {
@@ -996,8 +1051,8 @@ mod tests {
     #[test]
     fn phone_os_action_parses_all_core_commands() {
         assert_eq!(
-            PhoneOsAction::parse(r#"{"action":"hello","ui_ver":"0.1.3"}"#),
-            PhoneOsAction::Hello { ui_ver: "0.1.3".to_string() }
+            PhoneOsAction::parse(r#"{"action":"hello","ui_ver":"0.1.4"}"#),
+            PhoneOsAction::Hello { ui_ver: "0.1.4".to_string() }
         );
         assert_eq!(
             PhoneOsAction::parse(r#"{"action":"view","view":"quick_trainer"}"#),
@@ -1050,6 +1105,26 @@ mod tests {
         assert_eq!(PhoneOsAction::parse(r#"{"action":"toggle_mirror_menus"}"#), PhoneOsAction::ToggleMirrorMenus);
         assert_eq!(PhoneOsAction::parse(r#"{"action":"toggle_vicenet"}"#), PhoneOsAction::ToggleViceNet);
         assert_eq!(PhoneOsAction::parse(r#"{"action":"stock_phone"}"#), PhoneOsAction::StockPhone);
+    }
+
+    #[test]
+    fn stale_hello_reload_is_rate_limited_and_stops_once_current_ui_connects() {
+        let mut st = OsState::new(Config::default());
+        // Burst of 164 stale Hellos in 100 ms only triggers ONE reload request!
+        assert_eq!(st.check_hello_reload("", 1_000), Some(1));
+        for i in 1..164 {
+            assert_eq!(st.check_hello_reload("", 1_000 + i), None);
+        }
+        // After cooldown expires, allows attempt 2 and 3, then caps at MAX_RELOAD_ATTEMPTS.
+        assert_eq!(st.check_hello_reload("", 4_500), Some(2));
+        assert_eq!(st.check_hello_reload("", 8_000), Some(3));
+        assert_eq!(st.check_hello_reload("", 20_000), None);
+
+        // Once current UI connects, stale Hellos are ignored completely.
+        let mut st2 = OsState::new(Config::default());
+        assert_eq!(st2.check_hello_reload(UI_VERSION, 1_000), None);
+        assert!(st2.ui_connected);
+        assert_eq!(st2.check_hello_reload("", 10_000), None);
     }
 
     #[test]
